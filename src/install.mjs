@@ -144,7 +144,8 @@ export async function installCore({ org, log = () => {}, installedBy = null, now
       // Leftovers of interrupted runs (`.<name>@<version>.extract-<pid>`) whose process is gone.
       const prefix = `.${CORE_NAME}@${version}.extract-`;
       for (const n of fs.readdirSync(versions)) {
-        if (n.startsWith(prefix) && !pidAlive(Number(n.slice(prefix.length)))) fs.rmSync(path.join(versions, n), { recursive: true, force: true });
+        const pid = Number(n.slice(prefix.length));
+        if (n.startsWith(prefix) && Number.isInteger(pid) && pid > 0 && !pidAlive(pid)) fs.rmSync(path.join(versions, n), { recursive: true, force: true });
       }
       const tmp = path.join(versions, `${prefix}${process.pid}`);
       fs.rmSync(tmp, { recursive: true, force: true });

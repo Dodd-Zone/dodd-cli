@@ -37,6 +37,7 @@ README).
    <org>/versions/state.json       which version is current
    <org>/versions/cache/           the downloaded files and what was checked
    <org>/versions/dodd-core@X.Y.Z/ the release, with .dodd-release-receipt.json
+   <org>/versions/old/             released lock files (pruned after a week)
    ```
 
 5. Records the org in `~/.dodd/installs.json`.

@@ -7,6 +7,8 @@ import { checkFiles, checkLinks, installCore } from '../src/install.mjs';
 import { makeRelease, serveRelease, serverOpts, tmpDir } from './helpers/release.mjs';
 
 const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+/** versions/ without old/, where released locks go (the core's lock protocol). */
+const versionsEntries = (org) => fs.readdirSync(path.join(org, 'versions')).filter((n) => n !== 'old');
 
 test('installs a release from GitHub into the versions layout', async (t) => {
   const base = tmpDir('install');
@@ -32,7 +34,7 @@ test('installs a release from GitHub into the versions layout', async (t) => {
   assert.equal(receipt.attestation.result, 'verified');
   assert.equal(receipt.installedBy, 'test');
   assert.equal(receipt.manifestSha256, receipt.assets.manifest.sha256);
-  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')).sort(), ['cache', 'dodd-core@0.61.0', 'state.json']);
+  assert.deepEqual(versionsEntries(org).sort(), ['cache', 'dodd-core@0.61.0', 'state.json']);
 });
 
 test('a second install of the same release reuses the folder; a broken one is refused', async (t) => {
@@ -70,7 +72,7 @@ test('a failed verification writes no release folder', async (t) => {
   const org = path.join(base, 'org');
   fs.mkdirSync(org);
   await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'digest');
-  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')), ['cache']);
+  assert.deepEqual(versionsEntries(org), ['cache']);
   assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
 });
 
@@ -83,7 +85,7 @@ test('an unreadable state.json is refused before anything is fetched, and kept',
   fs.writeFileSync(path.join(org, 'versions', 'state.json'), '{ broken');
   await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'state');
   assert.equal(fs.readFileSync(path.join(org, 'versions', 'state.json'), 'utf8'), '{ broken');
-  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')), ['state.json']);
+  assert.deepEqual(versionsEntries(org), ['state.json']);
 });
 
 test('one install per org at a time; leftovers of live runs are kept, of dead runs removed', async (t) => {
@@ -93,7 +95,7 @@ test('one install per org at a time; leftovers of live runs are kept, of dead ru
   const org = path.join(base, 'org');
   const versions = path.join(org, 'versions');
   fs.mkdirSync(versions, { recursive: true });
-  fs.writeFileSync(path.join(versions, '.install.lock'), `${process.pid}\n`);
+  fs.writeFileSync(path.join(versions, '.install.lock'), JSON.stringify({ pid: process.pid, startedAt: '2020-01-01T00:00:00Z' })); // live, and old: the org lock has no age limit
   await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'busy');
   fs.rmSync(path.join(versions, '.install.lock'));
   const prefix = ['.dodd-core', '0.61.0.extract-'].join('@'); // joined: an email-like literal trips the leak scan
@@ -130,7 +132,7 @@ test('a tree changed after extraction is refused in the temp folder, and nothing
   const org = path.join(base, 'org');
   const hooks = { afterExtract: (tmp) => fs.appendFileSync(path.join(tmp, 'README.md'), 'x') };
   await assert.rejects(installCore({ org, from: rel.dir, hooks }), (e) => e.code === 'verify' && /README\.md/.test(e.message));
-  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')).sort(), ['cache']);
+  assert.deepEqual(versionsEntries(org).sort(), ['cache']);
   assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
 });
 
@@ -141,7 +143,7 @@ test('a link that does not resolve after the rename removes the new folder', asy
   const org = path.join(base, 'org');
   const hooks = { afterRename: (dir) => fs.rmSync(path.join(dir, 'node_modules'), { recursive: true }) };
   await assert.rejects(installCore({ org, from: rel.dir, hooks }), (e) => e.code === 'verify' && /core-lib/.test(e.message));
-  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')).sort(), ['cache']);
+  assert.deepEqual(versionsEntries(org).sort(), ['cache']);
   assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
 });
 

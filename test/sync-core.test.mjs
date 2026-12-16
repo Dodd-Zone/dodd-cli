@@ -1,6 +1,7 @@
 // Keeps the verifier copy in src/verify/ in step with the core (Dodd-Zone/dodd):
 //   - the copied code must appear in the core's files unchanged, and
 //   - both copies must give the same result for every shared fixture.
+// src/locks.mjs must equal the core's packages/core-lib/src/locks.mjs byte for byte.
 // Point DODD_CORE_DIR at a core checkout to run it (CI checks out the core's stage).
 // Without it, or when the core predates a file, the matching tests are skipped.
 import test from 'node:test';
@@ -40,6 +41,11 @@ test('fetch.mjs: the code after the imports equals the core', { skip: skipFetch 
   const ours = cut(own('../src/verify/fetch.mjs'), "from './artifact.mjs';\n");
   const theirs = cut(fs.readFileSync(coreFile('release-fetch.mjs'), 'utf8'), "from './release-artifact.mjs';\n");
   assert.equal(ours, theirs);
+});
+
+const coreLocks = coreDir ? path.join(coreDir, 'packages', 'core-lib', 'src', 'locks.mjs') : null;
+test('locks.mjs is the core\'s core-lib locks.mjs, byte for byte', { skip: !(coreLocks && fs.existsSync(coreLocks)) && 'the core checkout has no packages/core-lib/src/locks.mjs' }, () => {
+  assert.equal(lf(own('../src/locks.mjs')), lf(fs.readFileSync(coreLocks, 'utf8')));
 });
 
 const outcome = (fn) => {
