@@ -6,12 +6,14 @@ name: publish
 # The same version also goes to GitHub Packages (npm.pkg.github.com), so the package
 # shows on the repository; npmjs stays the recommended registry.
 #
-# Runs on a v* tag push, a published release, or by hand (workflow_dispatch) with the tag
-# to publish (a backfill, e.g. v0.1.0 to GitHub Packages). A tag push and a release can
-# both fire for one release: the second run finds the version published and skips.
-# Guards, in order:
-# - the tag names a tag (refs/tags/<tag>), equals package.json's version, and its commit
-#   is on main; every later job checks out exactly that commit;
+# Runs on a v* tag push or a published release (both can fire for one release: the
+# second run finds the version published and skips), or by hand (workflow_dispatch, from
+# main) with a tag, which only backfills GitHub Packages: a dispatch for a version npmjs
+# does not have yet fails, so npmjs is published only from a tag push or a release, and
+# its provenance names the commit it built. Guards, in order:
+# - the tag equals package.json's version, and its commit is on main (by hand: the tag
+#   given is checked out as refs/tags/<tag>, and the GitHub Packages job builds exactly
+#   that commit);
 # - lint and tests pass, in a job that cannot mint an OIDC token;
 # - the npmjs publish job runs in the `npm` environment (a required reviewer and a v*
 #   rule, set by the owner), and only it has id-token: write;
@@ -51,8 +53,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          # By hand: the tag given, as a tag (a branch of that name cannot stand in).
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          # By hand: the tag given, as a tag (a branch of that name cannot stand in);
+          # otherwise the default, the commit of the event.
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -61,10 +64,11 @@ jobs:
         id: check
         env:
           TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+          EVENT: ${{ github.event_name }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           NAME=$(node -p "require('./package.json').name")
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then echo "::error::$TAG is not a v<X.Y.Z> tag"; exit 1; fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo "::error::$TAG is not a v<X.Y.Z> tag"; exit 1; fi
           if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
           # The commit checked out must be the tag's (by hand, GITHUB_SHA is the branch the run started from).
           SHA=$(git rev-parse HEAD)
@@ -75,6 +79,9 @@ jobs:
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "$NAME@$VERSION is already on npm; nothing to publish."
             echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            echo "::error::$NAME@$VERSION is not on npmjs yet: publish to npmjs by pushing the tag; a dispatch only backfills GitHub Packages"
+            exit 1
           fi
       - run: npm run lint && npm test
 
@@ -91,7 +98,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.check.outputs.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -111,6 +117,8 @@ jobs:
     # After npmjs, or when npmjs already has this version (a backfill). No environment:
     # it publishes only the version `check` validated (a real tag = package.json, on
     # main, tests passed), to this repository's own package, with the workflow token.
+    # It builds check's commit: on a tag push or release that is the event's commit, by
+    # hand the tag's.
     needs: [check, publish]
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
     runs-on: ubuntu-latest
@@ -128,22 +136,37 @@ jobs:
           node-version: 24
           registry-url: https://npm.pkg.github.com
           package-manager-cache: false
-      - name: Skip a version GitHub Packages already has
+      - name: Skip a version GitHub Packages already has; keep its latest
         id: have
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIST_TAG: ${{ needs.check.outputs.dist-tag }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           NAME=$(node -p "require('./package.json').name")
           if npm view "$NAME@$VERSION" version --registry https://npm.pkg.github.com >/dev/null 2>&1; then
             echo "$NAME@$VERSION is already on GitHub Packages; nothing to publish."
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # A backfill must not move latest back: an older version than GitHub Packages'
+          # latest goes under the backfill dist-tag.
+          LATEST=$(npm view "$NAME" dist-tags.latest --registry https://npm.pkg.github.com 2>/dev/null || true)
+          TAG_TO="$DIST_TAG"
+          if [ "$DIST_TAG" = latest ] && [ -n "$LATEST" ] && node -e "
+            const p = (v) => v.split('-')[0].split('.').map(Number);
+            const [a, b] = [p(process.argv[1]), p(process.argv[2])];
+            const cmp = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+            process.exit(cmp < 0 ? 0 : 1);" "$VERSION" "$LATEST"; then
+            echo "GitHub Packages' latest is $LATEST, newer than $VERSION: publishing $VERSION under the backfill tag."
+            TAG_TO=backfill
+          fi
+          echo "dist-tag=$TAG_TO" >> "$GITHUB_OUTPUT"
       - name: Publish to GitHub Packages
         if: steps.have.outputs.skip != 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DIST_TAG: ${{ needs.check.outputs.dist-tag }}
+          DIST_TAG: ${{ steps.have.outputs.dist-tag }}
         # GitHub Packages takes no npm provenance, and package.json's publishConfig asks
         # for it: the flag wins over publishConfig.
         run: npm publish --registry https://npm.pkg.github.com --provenance=false --tag "$DIST_TAG"

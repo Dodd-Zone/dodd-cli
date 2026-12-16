@@ -256,5 +256,5 @@ SIL Open Font License ([texts](.github/assets/fonts/)).
 ---
 
 <p align="center">
-  <sub><a href="https://dodd.zone">dodd.zone</a> · MIT licence · Dōdd works with Claude Code, Codex and Antigravity</sub>
+  <sub><a href="https://dodd.zone">dodd.zone</a> · MIT License · Dōdd works with Claude Code, Codex and Antigravity</sub>
 </p>
