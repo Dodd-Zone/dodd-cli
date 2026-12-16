@@ -7,13 +7,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { acquireLock } from './lock.mjs';
+import { CORE_NAME, RECEIPT_FILE } from './verify/artifact.mjs';
 
 /** Owner decision Q4: the org folder `setup` uses when `--org` is not given. */
 export const DEFAULT_ORG_NAME = 'dodd';
 export const INSTALLS_SCHEMA = 'dodd.installs/1';
-export const CORE_NAME = 'dodd-core';
 export const CORE_ENTRY = [CORE_NAME, 'ops', 'scripts', 'dodd.mjs'];
-const RECEIPT_FILE = '.dodd-release-receipt.json';
 
 export const defaultOrg = (home = os.homedir()) => path.join(home, DEFAULT_ORG_NAME);
 export const installsFile = (home = os.homedir()) => path.join(home, '.dodd', 'installs.json');
@@ -25,6 +24,15 @@ export class OrgError extends Error {}
 export const pathKey = (p) => {
   const r = path.resolve(p);
   return process.platform === 'win32' ? r.toLowerCase() : r;
+};
+
+/** pathKey of the real path (links, 8.3 names and subst resolved), or of the path itself when it does not exist. */
+export const realKey = (p) => {
+  try {
+    return pathKey(fs.realpathSync.native(p));
+  } catch {
+    return pathKey(p);
+  }
 };
 
 const exists = (p) => !!fs.lstatSync(p, { throwIfNoEntry: false });
@@ -78,9 +86,9 @@ export function recordInstall(home, { org, version, kind }, now = new Date()) {
     // Entries the core's setup wrote keep their other fields (workspace, ...); entries that
     // are not objects are left as they are.
     const same = (i) => isEntry(i) && pathKey(i.org) === pathKey(org);
-    const old = rec.installs.find(same);
+    const olds = rec.installs.filter(same); // spellings of the same org (case, trailing separator)
     rec.installs = rec.installs.filter((i) => !same(i));
-    rec.installs.push({ ...old, org, kind, version, at: now.toISOString() });
+    rec.installs.push({ ...Object.assign({}, ...olds), org, kind, version, at: now.toISOString() });
     rec.default = org;
     writeAtomic(file, `${JSON.stringify(rec, null, 2)}\n`);
     return rec;
@@ -106,8 +114,10 @@ export function resolveOrg({ explicit = null, cwd = process.cwd(), home = os.hom
   if (explicit) return { org: path.resolve(explicit), source: '--org' };
   const rec = readInstalls(home);
   const recorded = rec.installs.filter(isEntry).map((i) => i.org).filter((o) => path.isAbsolute(o));
-  const here = pathKey(cwd);
-  const holding = recorded.filter((o) => here === pathKey(o) || here.startsWith(pathKey(o) + path.sep))
+  // Real paths on both sides: an 8.3 short name, a junction or a subst drive must not
+  // make a folder inside org A look like it is inside org B.
+  const here = realKey(cwd);
+  const holding = recorded.filter((o) => { const k = realKey(o); return here === k || here.startsWith(k.endsWith(path.sep) ? k : k + path.sep); })
     .sort((a, b) => b.length - a.length);
   if (holding.length) return { org: path.resolve(holding[0]), source: 'cwd' };
   if (typeof rec.default === 'string' && path.isAbsolute(rec.default)) return { org: path.resolve(rec.default), source: 'installs.json' };

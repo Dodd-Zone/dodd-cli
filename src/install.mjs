@@ -97,9 +97,10 @@ function linkCore(link, target) {
 /**
  * Fetch, verify and install the core release into `org`. Options: org, tag, from,
  * and anything fetchRelease takes (api, web, token, attest, policy, platform, arch).
+ * `hooks` (afterExtract, afterRename) let tests break the tree between the checks.
  * Returns { dir, version, reused, receipt }. Throws InstallError, FetchError or LockError.
  */
-export async function installCore({ org, log = () => {}, installedBy = null, now = () => new Date(), ...fetchOpts }) {
+export async function installCore({ org, log = () => {}, installedBy = null, now = () => new Date(), hooks = {}, ...fetchOpts }) {
   const versions = path.join(org, VERSIONS);
   const link = path.join(org, CORE_NAME);
   checkCoreLink(link);
@@ -111,8 +112,10 @@ export async function installCore({ org, log = () => {}, installedBy = null, now
     } catch (e) {
       throw new InstallError('state', e.message);
     }
-    if (s !== null && (typeof s !== 'object' || (s.repos !== undefined && (typeof s.repos !== 'object' || s.repos === null)))) {
-      throw new InstallError('state', `${stateFile} is not a versions state; fix or move it, then run again.`);
+    const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+    if (s !== null && (!plain(s) || (s.schema !== undefined && s.schema !== 1) || (s.repos !== undefined && !plain(s.repos))
+      || (s.repos?.[CORE_NAME] !== undefined && !plain(s.repos[CORE_NAME])))) {
+      throw new InstallError('state', `${stateFile} is not a versions state this installer knows (schema 1); fix or move it, then run again.`);
     }
     return s ?? { repos: {} };
   };
@@ -149,6 +152,7 @@ export async function installCore({ org, log = () => {}, installedBy = null, now
         log(`Extracting ${got.entries.length} files`);
         writeEntries(tmp, got.entries);
         for (const l of got.manifest.links) createLinkFor(tmp, dir, l);
+        hooks.afterExtract?.(tmp); // tests only: change the extracted tree
         const bad = checkFiles(tmp, got.manifest);
         if (bad.length) throw new InstallError('verify', `the extracted ${path.basename(dir)} does not match its manifest (${bad[0]}).`);
         if (sha256File(path.join(tmp, MANIFEST_FILE)) !== got.receipt.assets.manifest.sha256) throw new InstallError('verify', `${MANIFEST_FILE} changed during the install.`);
@@ -162,6 +166,7 @@ export async function installCore({ org, log = () => {}, installedBy = null, now
         fs.rmSync(tmp, { recursive: true, force: true });
         throw e;
       }
+      hooks.afterRename?.(dir); // tests only
       const badLinks = checkLinks(dir, got.manifest);
       if (badLinks.length) {
         fs.rmSync(dir, { recursive: true, force: true }); // ours, made a moment ago
@@ -171,8 +176,9 @@ export async function installCore({ org, log = () => {}, installedBy = null, now
 
     const state = readState();
     const prev = state.repos?.[CORE_NAME];
+    // Fields the core's versions.mjs keeps (history, legacy, ...) stay.
     state.repos = { ...state.repos, [CORE_NAME]: {
-      kind: 'artifact', link, store: null, current: version,
+      ...prev, kind: 'artifact', link, store: null, current: version,
       previous: prev && prev.current !== version ? prev.current : prev?.previous ?? null,
     } };
     writeAtomic(stateFile, `${JSON.stringify({ ...state, schema: 1, updated: now().toISOString() }, null, 2)}\n`);

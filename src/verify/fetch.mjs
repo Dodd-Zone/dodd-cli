@@ -323,7 +323,8 @@ export function attestationArgs({ file, repo, tag }) {
  * or not signed in. Anything gh tried and did not finish (a timeout, too much output,
  * "no attestations found", another error) is failed. `spawn` is for tests.
  */
-export function ghAttest({ file, repo, tag, token, gh = findGh({ env: process.env }), env = process.env, spawn = spawnSync }) {
+export function ghAttest({ file, repo, tag, token, gh, env = process.env, spawn = spawnSync }) {
+  if (gh === undefined) gh = findGh({ env });
   const opts = { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * MiB, env: { ...env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' } };
   const help = gh ? spawn(gh, ['attestation', 'verify', '--help'], { ...opts, timeout: 30_000 }) : { error: { code: 'ENOENT' } };
   if (help.error?.code === 'ENOENT') return { result: 'not-checked', reason: 'gh is not installed' };

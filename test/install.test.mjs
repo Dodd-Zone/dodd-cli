@@ -122,3 +122,47 @@ test('the post-extract checks find a changed file and a wrong link', async (t) =
   // No folder without a receipt is ever left in place of a release.
   assert.ok(fs.existsSync(path.join(dir, '.dodd-release-receipt.json')));
 });
+
+test('a tree changed after extraction is refused in the temp folder, and nothing is left', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  const hooks = { afterExtract: (tmp) => fs.appendFileSync(path.join(tmp, 'README.md'), 'x') };
+  await assert.rejects(installCore({ org, from: rel.dir, hooks }), (e) => e.code === 'verify' && /README\.md/.test(e.message));
+  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')).sort(), ['cache']);
+  assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
+});
+
+test('a link that does not resolve after the rename removes the new folder', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  const hooks = { afterRename: (dir) => fs.rmSync(path.join(dir, 'node_modules'), { recursive: true }) };
+  await assert.rejects(installCore({ org, from: rel.dir, hooks }), (e) => e.code === 'verify' && /core-lib/.test(e.message));
+  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')).sort(), ['cache']);
+  assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
+});
+
+test('state.json: another schema or a bad core entry is refused; known fields of the entry are kept', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  const state = path.join(org, 'versions', 'state.json');
+  fs.mkdirSync(path.dirname(state), { recursive: true });
+  for (const bad of [{ schema: 2, repos: {} }, { schema: 1, repos: { 'dodd-core': 'x' } }, { schema: 1, repos: [] }]) {
+    fs.writeFileSync(state, JSON.stringify(bad));
+    await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'state', JSON.stringify(bad));
+    assert.deepEqual(JSON.parse(fs.readFileSync(state, 'utf8')), bad);
+  }
+  fs.writeFileSync(state, JSON.stringify({ schema: 1, repos: { 'dodd-core': { current: '0.60.0', history: ['0.59.0'], legacy: '0.58.0' }, other: { current: '1.0.0' } } }));
+  await installCore({ org, from: rel.dir });
+  const s = JSON.parse(fs.readFileSync(state, 'utf8'));
+  assert.deepEqual(s.repos['dodd-core'].history, ['0.59.0']);
+  assert.equal(s.repos['dodd-core'].legacy, '0.58.0');
+  assert.equal(s.repos['dodd-core'].previous, '0.60.0');
+  assert.equal(s.repos['dodd-core'].current, '0.61.0');
+  assert.deepEqual(s.repos.other, { current: '1.0.0' });
+});

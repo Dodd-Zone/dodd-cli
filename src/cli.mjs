@@ -164,12 +164,17 @@ export async function forward(argv, io) {
 
 /** Run the CLI; resolves to an exit code. `io` lets tests replace the console and the home folder. */
 export async function main(argv, io = {}) {
+  let cwd = null;
+  try {
+    cwd = process.cwd();
+  } catch { /* the folder was deleted under the shell */ }
   io = {
-    stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, cwd: process.cwd(), home: os.homedir(), fetchOpts: {},
+    stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, cwd, home: os.homedir(), fetchOpts: {},
     ...io,
   };
   io.interactive ??= !!(io.stdin.isTTY && io.stdout.isTTY);
   try {
+    if (!io.cwd || !fs.existsSync(io.cwd)) throw new CliError('the current folder no longer exists; cd to an existing folder and run dodd again.');
     // `dodd --org X setup` is setup too: take --org off the front first.
     let orgFirst = null;
     if (argv[0] === '--org' || argv[0]?.startsWith('--org=')) {

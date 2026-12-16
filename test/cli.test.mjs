@@ -136,6 +136,41 @@ test('a planted core is never run: not above the cwd, not without its receipt an
   assert.deepEqual(calls(out).map((c) => c.argv).at(-1), ['doctor']);
 });
 
+test('a core link that leaves versions/ is refused, even with a receipt and matching state', (t) => {
+  const base = tmpDir('plant');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const out = path.join(base, 'calls.jsonl');
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const org = path.join(base, 'org');
+  assert.equal(dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home }).code, 0);
+  // A copy of the release (receipt included) outside the org, and the link moved to it.
+  const elsewhere = path.join(base, 'elsewhere', 'dodd-core@0.61.0');
+  fs.cpSync(path.join(org, 'versions', 'dodd-core@0.61.0'), elsewhere, { recursive: true, verbatimSymlinks: true });
+  const link = path.join(org, 'dodd-core');
+  fs.unlinkSync(link);
+  fs.symlinkSync(elsewhere, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const r = dodd(['doctor'], { home, out });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /does not point into/);
+  assert.deepEqual(calls(out), []);
+});
+
+test('the cwd is matched on real paths: a link inside org A into org B runs org B', (t) => {
+  const base = tmpDir('org');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  const [a, b] = ['a', 'b'].map((n) => path.join(base, n));
+  for (const o of [home, path.join(a, 'dodd'), path.join(b, 'dodd')]) fs.mkdirSync(o, { recursive: true });
+  recordInstall(home, { org: a, version: '0.61.0', kind: 'artifact' });
+  recordInstall(home, { org: b, version: '0.61.0', kind: 'artifact' });
+  const alias = path.join(a, 'into-b');
+  fs.symlinkSync(path.join(b, 'dodd'), alias, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.deepEqual(resolveOrg({ cwd: alias, home }), { org: b, source: 'cwd' });
+  assert.deepEqual(resolveOrg({ cwd: path.join(a, 'dodd'), home }), { org: a, source: 'cwd' });
+});
+
 test('a failed first setup does not block the next one in the default folder', (t) => {
   const base = tmpDir('rehearsal');
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
