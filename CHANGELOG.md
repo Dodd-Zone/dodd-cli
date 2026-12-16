@@ -1,0 +1,25 @@
+# Changelog
+
+## Unreleased
+
+## 0.1.0
+
+- `dodd setup`: installs the Dodd core release for this platform into an org folder
+  (default `~/dodd`) without Git or pnpm. It verifies the release (tag on `main`,
+  SHA-256 sums, manifest, `gh attestation verify` when `gh` is present), extracts it
+  with a strict built-in tar reader, lays out `versions/dodd-core@X.Y.Z` with the
+  `dodd-core` link, records the org in `~/.dodd/installs.json`, and hands over to the
+  core's own setup. `--from <folder>` installs from downloaded files.
+- `dodd <command>`: forwards to the core's command line for the org given with
+  `--org`, the recorded org holding the current folder, or the last install. It runs
+  an installed release only when its link, `state.json` and install receipt agree, and
+  a git checkout only when named with `--org`. The forwarded command runs on the org's core
+  (`DODD_CORE`) and workspace (`DODD_HOME`): the current folder when it is a workspace
+  inside the org (staging, a second workspace), else the recorded one, else
+  `<org>/dodd`. Values of `DODD_HOME`, `JARVIS_HOME` and `DODD_CORE` left in the shell
+  are replaced; a `--ws` typed by hand still wins.
+- Published from GitHub Actions with npm trusted publishing and provenance.
+
+## 0.0.2
+
+- Placeholder that reserved the name.

@@ -1,0 +1,43 @@
+{
+  "name": "@dodd-zone/dodd",
+  "version": "0.1.0",
+  "description": "Install and run Dodd, a local operations center for AI-assisted work: downloads and verifies the core release, then hands over to its setup.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://dodd.zone",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dodd-Zone/dodd-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Dodd-Zone/dodd-cli/issues"
+  },
+  "keywords": [
+    "dodd",
+    "ai",
+    "agents",
+    "claude-code",
+    "codex",
+    "dashboard"
+  ],
+  "bin": {
+    "dodd": "bin/dodd.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "lint": "node scripts/lint.mjs",
+    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\""
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

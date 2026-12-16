@@ -1,0 +1,54 @@
+name: ci
+
+# Lint and tests on the three release platforms, Node 24 (the minimum) and 26.
+# The sync test compares the copies of core code with the core at the commit they were
+# copied from (checked out beside this repo, public, read-only; DODD_CORE_DIR). Tests use no
+# network beyond that checkout: fixture servers listen on 127.0.0.1.
+on:
+  push:
+    branches: [main, stage]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Dodd-Zone/dodd
+          # Pinned: the commit src/verify/ and src/locks.mjs were copied from (stage, #34 merged).
+          # Move it only together with a fresh copy.
+          ref: bb4d7eedeb6e47c4d36798b117742f07bb76230a
+          path: .core
+          persist-credentials: false
+          sparse-checkout: |
+            ops/scripts/lib
+            packages/core-lib/src
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm run lint
+      - run: npm test
+        env:
+          DODD_CORE_DIR: .core
+      - name: Package contents
+        run: npm pack --dry-run

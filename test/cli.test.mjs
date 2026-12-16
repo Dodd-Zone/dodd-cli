@@ -1,0 +1,351 @@
+// The `dodd` bin: argument handling, the org lookup, the forwarder, and a full
+// rehearsal of `node ./bin/dodd.js setup --yes --from <fixture folder>` into a temp org.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { EXIT_NO_CORE_SETUP, forwardEnv, parseSetup, takeOrg } from '../src/cli.mjs';
+import { classifyOrg, readInstalls, recordInstall, resolveOrg } from '../src/org.mjs';
+import { FAKE_DODD_MJS, coreFiles, makeRelease, tmpDir } from './helpers/release.mjs';
+
+const BIN = fileURLToPath(new URL('../bin/dodd.js', import.meta.url));
+
+function dodd(args, { home, cwd, out, exit, env: extra = {} } = {}) {
+  const env = { ...process.env, HOME: home, USERPROFILE: home, FAKE_CORE_OUT: out ?? '', FAKE_CORE_EXIT: exit ?? '', ...extra };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  const r = spawnSync(process.execPath, [BIN, ...args], { cwd: cwd ?? home, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+const calls = (out) => (fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+
+/** Every file under `dir` with its SHA-256, following no links, receipts' times left out. */
+function treeDigest(dir) {
+  const out = [];
+  const walk = (d, rel) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const abs = path.join(d, e.name);
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.name === 'old' || e.name === '.locks') continue; // released and held locks: named by time
+      if (e.isSymbolicLink() || fs.lstatSync(abs).isSymbolicLink()) out.push(`${r} -> link`);
+      else if (e.isDirectory()) walk(abs, r);
+      else if (!/receipt|state\.json/.test(e.name)) out.push(`${r} ${crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex')}`);
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+
+test('--org is taken out of the forwarded arguments, also as --org=, never after --', () => {
+  assert.deepEqual(takeOrg(['start', '--org', '/srv/dodd', '--port', '1']), { org: '/srv/dodd', rest: ['start', '--port', '1'] });
+  assert.deepEqual(takeOrg(['--org=C:\\Users\\me\\dodd', 'doctor']), { org: 'C:\\Users\\me\\dodd', rest: ['doctor'] });
+  assert.deepEqual(takeOrg(['run', '--', '--org', 'x']), { org: null, rest: ['run', '--', '--org', 'x'] });
+  assert.throws(() => takeOrg(['start', '--org']), /needs a folder/);
+  assert.throws(() => takeOrg(['--org', 'a', '--org', 'b']), /twice/);
+  assert.deepEqual(parseSetup(['--yes', '--from', 'D:\\dl', '--tag', 'v0.61.0', '--no-start']),
+    { org: null, yes: true, tag: 'v0.61.0', from: 'D:\\dl', pass: ['--no-start'] });
+  assert.throws(() => parseSetup(['--tag', 'latest']), /not a v<X.Y.Z> tag/);
+});
+
+test('the org comes from --org, then the recorded org holding the cwd, then the recorded default', (t) => {
+  const base = tmpDir('org');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const [a, b] = ['a', 'b'].map((n) => path.join(base, n));
+  for (const o of [a, b]) fs.mkdirSync(path.join(o, 'dodd', 'content'), { recursive: true });
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  assert.equal(resolveOrg({ cwd: home, home }), null);
+  recordInstall(home, { org: a, version: '0.61.0', kind: 'artifact' });
+  assert.deepEqual(resolveOrg({ cwd: home, home }), { org: a, source: 'installs.json' });
+  // b holds the cwd but is not recorded: the default wins.
+  assert.deepEqual(resolveOrg({ cwd: path.join(b, 'dodd', 'content'), home }), { org: a, source: 'installs.json' });
+  recordInstall(home, { org: b, version: '0.61.0', kind: 'artifact' });
+  recordInstall(home, { org: a, version: '0.61.0', kind: 'artifact' }); // a is the default again
+  assert.deepEqual(resolveOrg({ cwd: path.join(b, 'dodd', 'content'), home }), { org: b, source: 'cwd' });
+  assert.deepEqual(resolveOrg({ explicit: b, cwd: home, home }), { org: b, source: '--org' });
+  // One entry per org, also when Windows spells it in another case.
+  if (process.platform === 'win32') recordInstall(home, { org: a.toUpperCase(), version: '0.62.0', kind: 'artifact' });
+  assert.equal(readInstalls(home).installs.length, 2);
+  // Fields the core's setup added survive a rewrite; entries that are not objects stay.
+  const file = path.join(home, '.dodd', 'installs.json');
+  const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+  rec.installs.find((i) => i.org === b).workspace = path.join(b, 'dodd');
+  rec.installs.push('junk');
+  fs.writeFileSync(file, JSON.stringify(rec));
+  recordInstall(home, { org: b, version: '0.62.0', kind: 'artifact' });
+  const after = readInstalls(home).installs;
+  assert.deepEqual(after.find((i) => i?.org === b)?.workspace, path.join(b, 'dodd'));
+  assert.equal(after.find((i) => i?.org === b)?.version, '0.62.0');
+  assert.ok(after.includes('junk'));
+  assert.equal(classifyOrg(a), 'other');
+  fs.mkdirSync(path.join(a, 'versions'));
+  assert.equal(classifyOrg(a), 'org', 'a versions folder (a failed setup) makes it an org');
+  assert.equal(classifyOrg(home), 'other');
+  assert.equal(classifyOrg(path.join(base, 'none')), 'missing');
+});
+
+test('an unreadable or foreign installs.json is refused, never overwritten', (t) => {
+  const home = tmpDir('org');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, '.dodd'));
+  for (const text of ['{ not json', '{"schema":"other/1","installs":[]}']) {
+    fs.writeFileSync(path.join(home, '.dodd', 'installs.json'), text);
+    assert.throws(() => recordInstall(home, { org: path.join(home, 'x'), version: '1.0.0', kind: 'artifact' }), /installs\.json/);
+    assert.equal(fs.readFileSync(path.join(home, '.dodd', 'installs.json'), 'utf8'), text);
+    assert.equal(dodd(['start'], { home }).code, 1);
+  }
+});
+
+test('a planted core is never run: not above the cwd, not without its receipt and state', (t) => {
+  const base = tmpDir('plant');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const out = path.join(base, 'calls.jsonl');
+  // A dodd-core above the working folder (like C:\\dodd-core, or one in a cloned repo).
+  const planted = path.join(base, 'repo');
+  fs.mkdirSync(path.join(planted, 'dodd-core', 'ops', 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(planted, 'dodd-core', 'ops', 'scripts', 'dodd.mjs'), FAKE_DODD_MJS);
+  fs.mkdirSync(path.join(planted, 'src'));
+  const r = dodd(['start'], { home, out, cwd: path.join(planted, 'src') });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /No Dodd org is recorded/);
+  // Recorded but the core is a plain folder: only with --org.
+  recordInstall(home, { org: planted, version: '0.61.0', kind: 'artifact' });
+  assert.match(dodd(['start'], { home, out, cwd: path.join(planted, 'src') }).stderr, /git checkout, not an installed release/);
+  assert.deepEqual(calls(out), []);
+  assert.equal(dodd(['--org', planted, 'start'], { home, out }).code, 0, 'a git install runs when named');
+  assert.deepEqual(calls(out).map((c) => c.argv), [['start']]);
+
+  // A real install whose receipt or state is missing is refused.
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const org = path.join(base, 'org');
+  assert.equal(dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home }).code, 0);
+  const dir = path.join(org, 'versions', 'dodd-core@0.61.0');
+  fs.renameSync(path.join(dir, '.dodd-release-receipt.json'), path.join(base, 'receipt'));
+  assert.match(dodd(['doctor'], { home, out }).stderr, /no install receipt/);
+  fs.renameSync(path.join(base, 'receipt'), path.join(dir, '.dodd-release-receipt.json'));
+  const state = path.join(org, 'versions', 'state.json');
+  const good = fs.readFileSync(state, 'utf8');
+  fs.writeFileSync(state, good.replace('"current": "0.61.0"', '"current": "0.60.0"'));
+  assert.match(dodd(['doctor'], { home, out }).stderr, /does not name 0\.61\.0/);
+  fs.writeFileSync(state, good);
+  assert.equal(dodd(['doctor'], { home, out }).code, 0);
+  assert.deepEqual(calls(out).map((c) => c.argv).at(-1), ['doctor']);
+});
+
+test('a core link that leaves versions/ is refused, even with a receipt and matching state', (t) => {
+  const base = tmpDir('plant');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const out = path.join(base, 'calls.jsonl');
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const org = path.join(base, 'org');
+  assert.equal(dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home }).code, 0);
+  // A copy of the release (receipt included) outside the org, and the link moved to it.
+  const elsewhere = path.join(base, 'elsewhere', 'dodd-core@0.61.0');
+  fs.cpSync(path.join(org, 'versions', 'dodd-core@0.61.0'), elsewhere, { recursive: true, verbatimSymlinks: true });
+  const link = path.join(org, 'dodd-core');
+  fs.unlinkSync(link);
+  fs.symlinkSync(elsewhere, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const r = dodd(['doctor'], { home, out });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /does not point into/);
+  assert.deepEqual(calls(out), []);
+});
+
+test('the cwd is matched on real paths: a link inside org A into org B runs org B', (t) => {
+  const base = tmpDir('org');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  const [a, b] = ['a', 'b'].map((n) => path.join(base, n));
+  for (const o of [home, path.join(a, 'dodd'), path.join(b, 'dodd')]) fs.mkdirSync(o, { recursive: true });
+  recordInstall(home, { org: a, version: '0.61.0', kind: 'artifact' });
+  recordInstall(home, { org: b, version: '0.61.0', kind: 'artifact' });
+  const alias = path.join(a, 'into-b');
+  fs.symlinkSync(path.join(b, 'dodd'), alias, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.deepEqual(resolveOrg({ cwd: alias, home }), { org: b, source: 'cwd' });
+  assert.deepEqual(resolveOrg({ cwd: path.join(a, 'dodd'), home }), { org: a, source: 'cwd' });
+});
+
+const mkWs = (dir) => {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'dodd.config.yaml'), 'schema: 1\n');
+  return dir;
+};
+
+test('a forwarded command gets the org\'s workspace and core, whatever the shell says', (t) => {
+  const base = tmpDir('home');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const out = path.join(base, 'calls.jsonl');
+  const other = mkWs(path.join(base, 'other-ws'));
+  const env = { DODD_HOME: other, JARVIS_HOME: other, DODD_CORE: path.join(base, 'other-core') };
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const [a, b] = ['a', 'b'].map((n) => path.join(base, n));
+  for (const org of [a, b]) assert.equal(dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home }).code, 0);
+  const run = (args, opts = {}) => {
+    assert.equal(dodd(args, { home, out, env, ...opts }).code, 0, args.join(' '));
+    const c = calls(out).at(-1);
+    return [real(c.home), c.jarvis, real(c.core)];
+  };
+  const core = (org) => path.join(org, 'dodd-core');
+  // Compared as real paths: on macOS the temp folder is under /var, a link to /private/var,
+  // and the cwd a process sees is the real path.
+  const real = (p) => (p ? fs.realpathSync.native(p) : p);
+  const want = (ws, org) => [real(ws), null, real(core(org))];
+  // No workspace yet: no DODD_HOME at all; DODD_CORE is the org's core.
+  assert.deepEqual(run(['--org', a, 'doctor']), want(null, a));
+  // A folder without the config file is not a workspace.
+  fs.mkdirSync(path.join(a, 'dodd'));
+  assert.deepEqual(run(['--org', a, 'doctor']), want(null, a));
+  const wsA = mkWs(path.join(a, 'dodd'));
+  const wsB = mkWs(path.join(b, 'dodd'));
+  for (const args of [['--org', a, 'doctor'], ['--org', a, 'rollback', '--yes']]) assert.deepEqual(run(args), want(wsA, a));
+  assert.deepEqual(run(['doctor']), want(wsB, b), 'the recorded default (b, set up last)');
+  // The current folder wins when it is a workspace inside the org: staging, a second workspace.
+  const staging = mkWs(path.join(a, 'dev', 'dodd'));
+  fs.mkdirSync(path.join(staging, '.dodd'));
+  fs.writeFileSync(path.join(staging, '.dodd', 'staging.json'), '{}');
+  assert.deepEqual(run(['start'], { cwd: staging }), want(staging, a));
+  const team = mkWs(path.join(a, 'team'));
+  assert.deepEqual(run(['update', '--check'], { cwd: team }), want(team, a));
+  // --org B from inside org A's workspace goes to B.
+  assert.deepEqual(run(['--org', b, 'start'], { cwd: wsA }), want(wsB, b));
+  // A recorded workspace inside the org wins over <org>/dodd; one outside the org is ignored.
+  const file = path.join(home, '.dodd', 'installs.json');
+  const setWs = (ws) => {
+    const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+    rec.installs.find((i) => i.org === a).workspace = ws;
+    fs.writeFileSync(file, JSON.stringify(rec));
+  };
+  const main = mkWs(path.join(a, 'main-ws'));
+  setWs(main);
+  assert.deepEqual(run(['--org', a, 'doctor']), want(main, a));
+  setWs(other);
+  assert.deepEqual(run(['--org', a, 'doctor']), want(wsA, a));
+});
+
+test('forwardEnv drops the shell\'s DODD_HOME, JARVIS_HOME and DODD_CORE in any case on Windows', () => {
+  const base = { dodd_home: 'x', Jarvis_Home: 'y', Dodd_Core: 'z', Path: 'p', KEEP: '1' };
+  assert.deepEqual(forwardEnv(base, path.resolve('org'), null, 'win32'), { Path: 'p', KEEP: '1', DODD_CORE: path.join(path.resolve('org'), 'dodd-core') });
+  assert.deepEqual(forwardEnv({ DODD_HOME: 'x', dodd_home: 'other var' }, '/o', '/o/dodd', 'linux'), { dodd_home: 'other var', DODD_CORE: path.join('/o', 'dodd-core'), DODD_HOME: '/o/dodd' });
+});
+
+test('a failed first setup does not block the next one in the default folder', (t) => {
+  const base = tmpDir('rehearsal');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const bad = makeRelease(path.join(base, 'bad'), { tamper: true });
+  const r1 = dodd(['setup', '--yes', '--from', bad.dir], { home });
+  assert.equal(r1.code, 1);
+  assert.match(r1.stderr, /hashes to/);
+  const good = makeRelease(path.join(base, 'good'));
+  const r2 = dodd(['setup', '--yes', '--from', good.dir], { home });
+  assert.equal(r2.code, 0, r2.stderr);
+  assert.ok(fs.existsSync(path.join(home, 'dodd', 'dodd-core', 'ops', 'scripts', 'dodd.mjs')));
+});
+
+test('dodd --org X setup is setup; --org twice is refused', (t) => {
+  const base = tmpDir('rehearsal');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const org = path.join(base, 'org');
+  const r = dodd(['--org', org, 'setup', '--yes', '--from', rel.dir], { home });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /Installed Dodd core/);
+  assert.equal(dodd(['--org', org, 'setup', '--org', org], { home }).code, 2);
+  // Already installed: setup records it again (a removed installs.json comes back).
+  fs.rmSync(path.join(home, '.dodd'), { recursive: true });
+  assert.equal(dodd(['setup', '--yes', '--org', org], { home }).code, 0);
+  assert.equal(readInstalls(home).default, org);
+});
+
+test('rehearsal: setup --yes --from <folder> installs, records and hands over; commands forward', (t) => {
+  const base = tmpDir('rehearsal');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const out = path.join(base, 'calls.jsonl');
+  const org = path.join(base, 'org');
+
+  const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', org, '--no-start'], { home, out });
+  assert.equal(r.code, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /Installed Dodd core 0\.61\.0/);
+  assert.match(r.stdout, /attestation: not-checked/);
+  assert.equal(readInstalls(home).default, org);
+  assert.deepEqual(calls(out).map((c) => [c.argv, c.by?.startsWith('@dodd-zone/dodd@')]), [[['setup', '--org', org, '--yes', '--no-start'], true]]);
+
+  // Again: the core is there, so it hands over without downloading.
+  const again = dodd(['setup', '--yes', '--org', org], { home, out });
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /already installed/);
+
+  // Forwarding: from inside the org, from elsewhere (installs.json), with the core's exit code.
+  fs.mkdirSync(path.join(org, 'dodd'), { recursive: true });
+  assert.equal(dodd(['start', '--port', '4000'], { home, out, cwd: path.join(org, 'dodd') }).code, 0);
+  assert.equal(dodd(['doctor'], { home, out, exit: '7' }).code, 7);
+  assert.deepEqual(calls(out).slice(2).map((c) => c.argv), [['start', '--port', '4000'], ['doctor']]);
+});
+
+test('rehearsal is deterministic: two orgs from the same folder hold the same tree', (t) => {
+  const base = tmpDir('rehearsal');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const trees = ['org1', 'org2'].map((n) => {
+    const org = path.join(base, n);
+    const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home });
+    assert.equal(r.code, 0, r.stderr);
+    return treeDigest(org);
+  });
+  assert.deepEqual(trees[0], trees[1]);
+  assert.ok(trees[0].includes('dodd-core -> link'));
+});
+
+test('a core without a setup step stops with a clear message', (t) => {
+  const base = tmpDir('rehearsal');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'downloads'), { files: coreFiles({ withSetup: false }) });
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const out = path.join(base, 'calls.jsonl');
+  const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', path.join(base, 'org')], { home, out });
+  assert.equal(r.code, EXIT_NO_CORE_SETUP, r.stderr);
+  assert.match(r.stdout, /no setup step yet/);
+  assert.deepEqual(calls(out), []);
+});
+
+test('setup never writes into a folder that is not a Dodd org unless you named it', (t) => {
+  const base = tmpDir('rehearsal');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(path.join(home, 'dodd'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'dodd', 'notes.txt'), 'mine');
+  const def = dodd(['setup', '--yes', '--from', rel.dir], { home });
+  assert.equal(def.code, 1);
+  assert.match(def.stderr, /is not a Dodd org folder/);
+  assert.deepEqual(fs.readdirSync(path.join(home, 'dodd')), ['notes.txt']);
+  const named = dodd(['setup', '--yes', '--from', rel.dir, '--org', path.join(home, 'dodd')], { home });
+  assert.equal(named.code, 0, named.stderr);
+});
+
+test('a forwarded command without any org says how to set one up', (t) => {
+  const home = tmpDir('rehearsal');
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const r = dodd(['start'], { home });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Run `dodd setup` first/);
+  assert.equal(dodd(['--version'], { home }).stdout.trim(), JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url))).version);
+});
