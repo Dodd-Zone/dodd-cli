@@ -1,0 +1,75 @@
+// installCore: the versions layout, the link, state.json and the receipt.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { installCore } from '../src/install.mjs';
+import { makeRelease, serveRelease, serverOpts, tmpDir } from './helpers/release.mjs';
+
+const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+
+test('installs a release from GitHub into the versions layout', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const srv = await serveRelease(rel.dir);
+  t.after(() => srv.close());
+  const org = path.join(base, 'org');
+  fs.mkdirSync(org);
+  const r = await installCore({ org, installedBy: 'test', ...serverOpts(srv) });
+  const dir = path.join(org, 'versions', 'dodd-core@0.61.0');
+  assert.equal(r.dir, dir);
+  assert.equal(fs.realpathSync(path.join(org, 'dodd-core')), fs.realpathSync(dir));
+  assert.ok(fs.existsSync(path.join(org, 'dodd-core', 'ops', 'scripts', 'dodd.mjs')));
+  // The manifest's link (a junction on Windows) resolves inside the release folder.
+  assert.equal(fs.readFileSync(path.join(dir, 'node_modules', '@dodd', 'core-lib', 'index.mjs'), 'utf8'), 'export const ok = true;\n');
+  const state = read(path.join(org, 'versions', 'state.json'));
+  assert.deepEqual({ ...state.repos['dodd-core'] }, { kind: 'artifact', link: path.join(org, 'dodd-core'), store: null, current: '0.61.0', previous: null });
+  assert.equal(state.schema, 1);
+  const receipt = read(path.join(dir, '.dodd-release-receipt.json'));
+  assert.equal(receipt.kind, 'artifact');
+  assert.equal(receipt.onMain, 'verified');
+  assert.equal(receipt.attestation.result, 'verified');
+  assert.equal(receipt.installedBy, 'test');
+  assert.equal(receipt.manifestSha256, receipt.assets.manifest.sha256);
+  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')).sort(), ['cache', 'dodd-core@0.61.0', 'state.json']);
+});
+
+test('a second install of the same release reuses the folder; a broken one is refused', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  fs.mkdirSync(org);
+  await installCore({ org, from: rel.dir });
+  const again = await installCore({ org, from: rel.dir });
+  assert.equal(again.reused, true);
+  const dir = path.join(org, 'versions', 'dodd-core@0.61.0');
+  fs.writeFileSync(path.join(dir, 'README.md'), 'changed\n');
+  await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'verify');
+  fs.rmSync(path.join(dir, '.dodd-release-receipt.json'));
+  await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'unfinished');
+});
+
+test('a git install (a real dodd-core folder) is left alone', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  fs.mkdirSync(path.join(org, 'dodd-core'), { recursive: true });
+  fs.writeFileSync(path.join(org, 'dodd-core', 'keep.txt'), 'mine');
+  await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'not-a-link');
+  assert.equal(fs.readFileSync(path.join(org, 'dodd-core', 'keep.txt'), 'utf8'), 'mine');
+  assert.equal(fs.existsSync(path.join(org, 'versions')), false, 'nothing was fetched or extracted');
+});
+
+test('a failed verification writes no release folder', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'), { tamper: true });
+  const org = path.join(base, 'org');
+  fs.mkdirSync(org);
+  await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'digest');
+  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')), ['cache']);
+  assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
+});

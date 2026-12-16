@@ -1,0 +1,182 @@
+// The `dodd` command. `dodd setup` installs the core (download, verify, extract, link)
+// and hands over to the core's own setup; every other command is forwarded to
+// <org>/dodd-core/ops/scripts/dodd.mjs, the core's entry point.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline/promises';
+import { spawn } from 'node:child_process';
+import { CORE_REPO, PLATFORMS } from './verify/artifact.mjs';
+import { FetchError } from './verify/fetch.mjs';
+import { InstallError, installCore } from './install.mjs';
+import { classifyOrg, coreEntry, defaultOrg, recordInstall, resolveOrg } from './org.mjs';
+
+export const MIN_NODE = 24;
+/** Exit code when the core is installed but has no `setup` action yet (core PR 8). */
+export const EXIT_NO_CORE_SETUP = 3;
+const PKG = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zone)
+
+  dodd setup [--org <folder>] [--yes] [--tag vX.Y.Z] [--from <folder>]
+      Install the Dodd core release for this machine into the org folder
+      (default ~/dodd), verify it, then run the core's own setup.
+  dodd <command> [args]   [--org <folder>]
+      Run a core command (start, open, stop, update, doctor, ...) through
+      <org>/dodd-core/ops/scripts/dodd.mjs. The org is --org, else the folder
+      you are in (or one above it), else the last one setup recorded.
+  dodd --version | --help
+`;
+
+export class CliError extends Error {
+  constructor(message, exitCode = 1) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+
+/** Remove `--org <dir>` / `--org=<dir>` before a `--`; returns { org, rest }. */
+export function takeOrg(argv) {
+  const rest = [];
+  let org = null;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--') {
+      rest.push(...argv.slice(i));
+      break;
+    }
+    if (a === '--org' || a.startsWith('--org=')) {
+      const v = a === '--org' ? argv[++i] : a.slice(6);
+      if (!v || v.startsWith('--')) throw new CliError('--org needs a folder.', 2);
+      if (org) throw new CliError('--org is given twice.', 2);
+      org = v;
+    } else rest.push(a);
+  }
+  return { org, rest };
+}
+
+export function parseSetup(argv) {
+  const { org, rest } = takeOrg(argv);
+  const o = { org, yes: false, tag: null, from: null, pass: [] };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === '--yes' || a === '-y') o.yes = true;
+    else if (a === '--tag' || a === '--from') {
+      const v = rest[++i];
+      if (!v || v.startsWith('--')) throw new CliError(`${a} needs a value.`, 2);
+      o[a.slice(2)] = v;
+    } else o.pass.push(a);
+  }
+  if (o.tag && !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(o.tag)) throw new CliError(`--tag ${o.tag} is not a v<X.Y.Z> tag.`, 2);
+  return o;
+}
+
+function checkHost(io) {
+  const major = Number(process.versions.node.split('.')[0]);
+  if (major < MIN_NODE) throw new CliError(`Dodd needs Node ${MIN_NODE} or newer; this is Node ${process.versions.node}. Install it from https://nodejs.org and run setup again.`);
+  const platform = io.platform ?? `${process.platform}-${process.arch}`;
+  if (!PLATFORMS.includes(platform)) throw new CliError(`There is no Dodd release for ${platform} (releases: ${PLATFORMS.join(', ')}). Install from source instead: https://github.com/${CORE_REPO}#readme`);
+}
+
+async function ask(io, question, def) {
+  if (!io.interactive) return def;
+  const rl = readline.createInterface({ input: io.stdin, output: io.stdout });
+  try {
+    const a = (await rl.question(`${question} ${def ? '[Y/n]' : '[y/N]'} `)).trim().toLowerCase();
+    return a ? a === 'y' || a === 'yes' : def;
+  } finally {
+    rl.close();
+  }
+}
+
+/** Run a node script with inherited stdio; resolves to its exit code. Ctrl+C goes to the child. */
+export function runNode(script, args, { env = process.env, cwd } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [script, ...args], { stdio: 'inherit', env, cwd });
+    const ignore = () => {};
+    process.on('SIGINT', ignore);
+    child.on('error', reject);
+    child.on('exit', (code, signal) => {
+      process.off('SIGINT', ignore);
+      resolve(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 1) : 1));
+    });
+  });
+}
+
+/** Does this core have a `setup` action (core PR 8)? */
+export function coreHasSetup(org) {
+  try {
+    const reg = JSON.parse(fs.readFileSync(path.join(org, 'dodd-core', 'ops', 'scripts', 'lib', 'action-registry.json'), 'utf8'));
+    return Object.hasOwn(reg.actions ?? {}, 'setup');
+  } catch {
+    return false;
+  }
+}
+
+export async function setup(argv, io) {
+  const o = parseSetup(argv);
+  checkHost(io);
+  const org = path.resolve(o.org ?? defaultOrg(io.home));
+  const kind = classifyOrg(org);
+  const say = (s) => io.stdout.write(`${s}\n`);
+  if (kind === 'other') {
+    const msg = `${org} exists and is not a Dodd org folder.`;
+    // --yes accepts a folder the user named; never one they did not.
+    const ok = o.yes ? !!o.org : io.interactive && await ask(io, `${msg} Install Dodd into it anyway?`, false);
+    if (!ok) throw new CliError(`${msg} Pick another folder with --org <folder>${o.yes ? ', or name this one with --org to use it' : ''}.`);
+  }
+  if (kind === 'org' && fs.existsSync(path.join(org, 'dodd-core'))) {
+    say(`The Dodd core is already installed in ${org}; use \`dodd update\` to change its version.`);
+  } else {
+    if (!o.yes && !(await ask(io, `Install the Dodd core into ${org}?`, true))) throw new CliError('Setup cancelled.');
+    const r = await installCore({ org, tag: o.tag, from: o.from ? path.resolve(o.from) : null, installedBy: `${PKG.name}@${PKG.version}`, log: say, ...io.fetchOpts });
+    recordInstall(io.home, { org, version: r.version, kind: 'artifact' });
+    say(`Installed Dodd core ${r.version} in ${org}.`);
+  }
+  if (!coreHasSetup(org)) {
+    say(`This core has no setup step yet, so the workspace was not created. Run \`dodd setup --org ${JSON.stringify(org)}\` again after updating the core, or follow https://github.com/${CORE_REPO}/blob/main/docs/setup.md.`);
+    return EXIT_NO_CORE_SETUP;
+  }
+  // The handover contract with the core's setup action (core PR 8).
+  say('Handing over to the core setup.');
+  return runNode(coreEntry(org), ['setup', '--org', org, ...(o.yes ? ['--yes'] : []), ...o.pass], {
+    env: { ...process.env, DODD_SETUP_INSTALLED_BY: `${PKG.name}@${PKG.version}` },
+  });
+}
+
+export async function forward(argv, io) {
+  const { org: explicit, rest } = takeOrg(argv);
+  const found = resolveOrg({ explicit, cwd: io.cwd, home: io.home });
+  if (!found) throw new CliError('No Dodd org found here or in ~/.dodd/installs.json. Run `dodd setup` first, or pass --org <folder>.');
+  const entry = coreEntry(found.org);
+  if (!fs.existsSync(entry)) throw new CliError(`${found.org} (from ${found.source}) has no Dodd core: ${entry} is missing. Run \`dodd setup --org ${JSON.stringify(found.org)}\`.`);
+  return runNode(entry, rest, { cwd: io.cwd });
+}
+
+/** Run the CLI; resolves to an exit code. `io` lets tests replace the console and the home folder. */
+export async function main(argv, io = {}) {
+  io = {
+    stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, cwd: process.cwd(), home: os.homedir(), fetchOpts: {},
+    ...io,
+  };
+  io.interactive ??= !!(io.stdin.isTTY && io.stdout.isTTY);
+  const [cmd] = argv;
+  try {
+    if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+      io.stdout.write(HELP);
+      return cmd ? 0 : 2;
+    }
+    if (cmd === '--version' || cmd === '-v') {
+      io.stdout.write(`${PKG.version}\n`);
+      return 0;
+    }
+    if (cmd === 'setup') return await setup(argv.slice(1), io);
+    return await forward(argv, io);
+  } catch (e) {
+    if (e instanceof CliError || e instanceof FetchError || e instanceof InstallError) {
+      io.stderr.write(`dodd: ${e.message}\n`);
+      return e.exitCode ?? 1;
+    }
+    throw e;
+  }
+}

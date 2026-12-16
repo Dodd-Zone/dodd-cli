@@ -1,0 +1,131 @@
+// The verifier copy against a local fixture server (no network): the order of trust is
+// release -> tag commit on main -> SHA256SUMS -> manifest -> attestation -> archive.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fetchRelease, ghAttest, parseSums } from '../src/verify/fetch.mjs';
+import { EXPECTED_FILES, FETCH_CASES, runCase } from './helpers/fetch-cases.mjs';
+import { HOST, makeRelease, serveRelease, serverOpts, tmpDir } from './helpers/release.mjs';
+
+const CORE = { repo: 'Dodd-Zone/dodd', name: 'dodd-core', platform: HOST.platform, arch: HOST.arch };
+
+/** What each shared case must give: true (verified) or the FetchError code. */
+const EXPECT = {
+  'a good release': true,
+  'a good release, latest and by tag agree': true,
+  'the tarball changed after the sums': 'digest',
+  'the API digest disagrees with SHA256SUMS': 'digest',
+  'the tag is not on main': 'off-main',
+  'the tag is ahead of main': 'off-main',
+  'no asset for this platform': 'no-asset',
+  'the rate limit': 'rate-limit',
+  'another owner': 'untrusted',
+  'the manifest names another commit': 'manifest',
+  'the inner manifest differs': 'manifest',
+  'a file the manifest does not list': 'manifest',
+  'a gzip bomb': 'oversize',
+  'the attestation is rejected': 'attestation',
+  'no gh: the attestation is not checked (advisory)': true,
+  'required policy without gh': 'attestation',
+  'an offline folder': true,
+  'an offline folder without SHA256SUMS': 'sums',
+  'an offline folder with two releases': 'ambiguous',
+};
+
+test('every shared case has an expectation', () => assert.deepEqual(FETCH_CASES.map(([n]) => n).sort(), Object.keys(EXPECT).sort()));
+
+for (const [name, fn] of FETCH_CASES) {
+  test(`fetchRelease: ${name}`, async () => {
+    const r = await runCase(fetchRelease, fn);
+    if (EXPECT[name] === true) {
+      assert.equal(r.ok, true, r.message);
+      assert.deepEqual(r.files, EXPECTED_FILES);
+      assert.equal(r.receipt.version, '0.61.0');
+    } else assert.equal(r.code, EXPECT[name], r.message ?? JSON.stringify(r));
+  });
+}
+
+test('the receipt records how each fact was checked', async () => {
+  const online = await runCase(fetchRelease, FETCH_CASES.find(([n]) => n === 'a good release')[1]);
+  assert.equal(online.receipt.source, 'github');
+  assert.equal(online.receipt.onMain, 'verified');
+  assert.deepEqual(online.receipt.attestation, { policy: 'advisory', result: 'verified' });
+  const offline = await runCase(fetchRelease, FETCH_CASES.find(([n]) => n === 'an offline folder')[1]);
+  assert.equal(offline.receipt.source, 'folder');
+  assert.equal(offline.receipt.onMain, 'not-checked-offline');
+  assert.equal(offline.receipt.attestation.result, 'not-checked');
+  const noGh = await runCase(fetchRelease, FETCH_CASES.find(([n]) => n.startsWith('no gh'))[1]);
+  assert.equal(noGh.receipt.attestation.result, 'not-checked');
+});
+
+test('the rate-limit message says what to do', async () => {
+  const r = await runCase(fetchRelease, FETCH_CASES.find(([n]) => n === 'the rate limit')[1]);
+  assert.match(r.message, /gh auth login|GH_TOKEN/);
+  assert.match(r.message, /--from/);
+});
+
+test('SHA256SUMS lines are strict', () => {
+  assert.equal(parseSums(`${'a'.repeat(64)}  x.tar.gz\n`).get('x.tar.gz'), 'a'.repeat(64));
+  assert.throws(() => parseSums(`${'a'.repeat(64)}  ../x.tar.gz\n`), /malformed/);
+  assert.throws(() => parseSums(`${'a'.repeat(64)}  x\n${'b'.repeat(64)}  x\n`), /two digests/);
+});
+
+test('on-main is checked against refs/heads/main, never a bare name', async (t) => {
+  const base = tmpDir('fetch');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const srv = await serveRelease(rel.dir);
+  t.after(() => srv.close());
+  await fetchRelease({ ...CORE, cacheDir: path.join(base, 'cache'), ...serverOpts(srv) });
+  const compares = srv.requests.filter((r) => r.url.includes('/compare/')).map((r) => r.url.split('?')[0]);
+  assert.deepEqual(compares, [`/repos/Dodd-Zone/dodd/compare/refs/heads/main...${rel.commit}`]);
+});
+
+test('a failed run leaves no receipt and no rejected files; a good run after it works', async (t) => {
+  const base = tmpDir('fetch');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const cacheDir = path.join(base, 'cache');
+  const good = makeRelease(path.join(base, 'good'));
+  const first = await fetchRelease({ ...CORE, from: good.dir, cacheDir });
+  assert.ok(fs.existsSync(path.join(first.dir, 'receipt.json')));
+  // Same names, other bytes: the attestation now fails after the digests passed.
+  const srv = await serveRelease(good.dir);
+  t.after(() => srv.close());
+  await assert.rejects(fetchRelease({ ...CORE, cacheDir, ...serverOpts(srv, async () => ({ result: 'failed', reason: 'x' })) }), (e) => e.code === 'attestation');
+  assert.deepEqual(fs.readdirSync(first.dir), [], 'receipt and checked files are gone');
+  const again = await fetchRelease({ ...CORE, cacheDir, ...serverOpts(srv) });
+  assert.equal(again.receipt.attestation.result, 'verified');
+});
+
+test('a download folder is locked for the whole run', async (t) => {
+  const base = tmpDir('fetch');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const cacheDir = path.join(base, 'cache');
+  const dir = path.join(cacheDir, rel.names.tarball.replace(/\.tar\.gz$/, ''));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '.lock'), `${process.pid}\n`); // a live process holds it
+  await assert.rejects(fetchRelease({ ...CORE, from: rel.dir, cacheDir }), (e) => e.code === 'busy');
+  fs.writeFileSync(path.join(dir, '.lock'), '999999999\n'); // a dead one: taken over
+  const r = await fetchRelease({ ...CORE, from: rel.dir, cacheDir });
+  assert.equal(r.receipt.version, '0.61.0');
+  assert.equal(fs.existsSync(path.join(dir, '.lock')), false);
+});
+
+test('gh: only a missing, too old or signed-out gh is not-checked; anything gh did not finish is failed', () => {
+  const fake = (help, verify) => (cmd, args, opts) => {
+    assert.equal(opts.env.GH_HOST, 'github.com');
+    return args[2] === '--help' ? help : verify;
+  };
+  const run = (help, verify, token = 't') => ghAttest({ file: 'f', repo: 'Dodd-Zone/dodd', tag: 'v1.0.0', token, spawn: fake(help, verify) });
+  const helpOk = { status: 0, stdout: '  --source-ref string', stderr: '' };
+  assert.equal(run({ error: { code: 'ENOENT' } }).result, 'not-checked');
+  assert.equal(run({ status: 0, stdout: 'old help', stderr: '' }).result, 'not-checked');
+  assert.equal(run(helpOk, null, null).result, 'not-checked');
+  assert.equal(run(helpOk, { status: 0, stdout: '[{"verificationResult":{}}]' }).result, 'verified');
+  assert.equal(run(helpOk, { error: { code: 'ETIMEDOUT' } }).result, 'failed');
+  assert.equal(run(helpOk, { error: { code: 'ENOBUFS' } }).result, 'failed');
+  assert.equal(run(helpOk, { status: 1, stdout: '', stderr: 'no attestations found' }).result, 'failed');
+  assert.equal(run({ error: { code: 'ETIMEDOUT' } }).result, 'failed');
+});

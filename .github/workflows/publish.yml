@@ -1,0 +1,56 @@
+name: publish
+
+# Publish @dodd-zone/dodd to npm with trusted publishing: npm trusts this workflow
+# (repo Dodd-Zone/dodd-cli, file publish.yml) through GitHub's OIDC token, so there is
+# no NPM_TOKEN secret, and the package gets a provenance statement. The owner configures
+# the trusted publisher on npmjs.com and then disallows tokens (README, "Releasing").
+#
+# Runs on a v* tag push or a published release. Both can fire for one release: the
+# second run finds the version on npm and skips. The tag must equal package.json's version.
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check the tag, the version and npm
+        id: check
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          NAME=$(node -p "require('./package.json').name")
+          if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
+          # Trusted publishing needs npm 11.5.1 or newer.
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" \
+            || { echo "::error::npm $(npm --version) is older than 11.5.1"; exit 1; }
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm; nothing to publish."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.skip != 'true'
+        run: npm run lint && npm test
+      - if: steps.check.outputs.skip != 'true'
+        run: npm publish --provenance --access public
