@@ -29,7 +29,7 @@ function treeDigest(dir) {
     for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const abs = path.join(d, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
-      if (r === 'versions/old') continue; // released locks: named by time
+      if (e.name === 'old' || e.name === '.locks') continue; // released and held locks: named by time
       if (e.isSymbolicLink() || fs.lstatSync(abs).isSymbolicLink()) out.push(`${r} -> link`);
       else if (e.isDirectory()) walk(abs, r);
       else if (!/receipt|state\.json/.test(e.name)) out.push(`${r} ${crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex')}`);

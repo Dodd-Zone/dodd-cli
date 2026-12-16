@@ -1,8 +1,8 @@
 name: ci
 
 # Lint and tests on the three release platforms, Node 24 (the minimum) and 26.
-# The sync test compares the verifier copy with the core: the core's `stage` is checked
-# out beside this repo (public, read-only) and named by DODD_CORE_DIR. Tests use no
+# The sync test compares the copies of core code with the core at the commit they were
+# copied from (checked out beside this repo, public, read-only; DODD_CORE_DIR). Tests use no
 # network beyond that checkout: fixture servers listen on 127.0.0.1.
 on:
   push:
@@ -34,7 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Dodd-Zone/dodd
-          ref: stage
+          # Pinned: the commit src/verify/ and src/locks.mjs were copied from (stage, #34 merged).
+          # Move it only together with a fresh copy.
+          ref: bb4d7eedeb6e47c4d36798b117742f07bb76230a
           path: .core
           persist-credentials: false
           sparse-checkout: |

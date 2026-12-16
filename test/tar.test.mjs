@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readTar, writeEntries } from '../src/verify/artifact.mjs';
+import { readTar, writeEntries } from '../src/verify/release-artifact.mjs';
 import { entry, pax, tar } from './helpers/tar.mjs';
 import { READ_CASES, WRITE_CASES } from './helpers/cases.mjs';
 import { tmpDir } from './helpers/release.mjs';

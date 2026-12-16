@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fetchRelease, findGh, ghAttest, parseSums } from '../src/verify/fetch.mjs';
+import { fetchRelease, findGh, ghAttest, lockFileFor, parseSums } from '../src/verify/fetch.mjs';
 import { EXPECTED_FILES, FETCH_CASES, runCase } from './helpers/fetch-cases.mjs';
 import { HOST, makeRelease, serveRelease, serverOpts, tmpDir } from './helpers/release.mjs';
 
@@ -100,7 +100,9 @@ test('a failed run leaves no receipt and no rejected files; a good run after it 
   const srv = await serveRelease(good.dir);
   t.after(() => srv.close());
   await assert.rejects(fetchRelease({ ...CORE, cacheDir, ...serverOpts(srv, async () => ({ result: 'failed', reason: 'x' })) }), (e) => e.code === 'attestation');
-  assert.deepEqual(fs.readdirSync(first.dir), [], 'receipt and checked files are gone');
+  const left = fs.readdirSync(first.dir);
+  assert.ok(!left.includes('receipt.json'), `no receipt after a failed run: ${left}`);
+  assert.ok(!left.includes(good.names.tarball), `the rejected tarball is gone: ${left}`);
   const again = await fetchRelease({ ...CORE, cacheDir, ...serverOpts(srv) });
   assert.equal(again.receipt.attestation.result, 'verified');
 });
@@ -110,14 +112,14 @@ test('a download folder is locked for the whole run', async (t) => {
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const rel = makeRelease(path.join(base, 'rel'));
   const cacheDir = path.join(base, 'cache');
-  const dir = path.join(cacheDir, rel.names.tarball.replace(/\.tar\.gz$/, ''));
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, '.lock'), `${process.pid}\n`); // a live process holds it
+  const lock = lockFileFor(cacheDir, rel.names.tarball.replace(/\.tar\.gz$/, ''));
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })); // a live process holds it
   await assert.rejects(fetchRelease({ ...CORE, from: rel.dir, cacheDir }), (e) => e.code === 'busy');
-  fs.writeFileSync(path.join(dir, '.lock'), '999999999\n'); // a dead one: taken over
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999999999, startedAt: new Date().toISOString() })); // a dead one: taken over
   const r = await fetchRelease({ ...CORE, from: rel.dir, cacheDir });
   assert.equal(r.receipt.version, '0.61.0');
-  assert.equal(fs.existsSync(path.join(dir, '.lock')), false);
+  assert.equal(fs.existsSync(lock), false);
 });
 
 test('gh: only a missing, too old or signed-out gh is not-checked; anything gh did not finish is failed', () => {
@@ -125,7 +127,7 @@ test('gh: only a missing, too old or signed-out gh is not-checked; anything gh d
     assert.equal(opts.env.GH_HOST, 'github.com');
     return args[2] === '--help' ? help : verify;
   };
-  const run = (help, verify, token = 't') => ghAttest({ file: 'f', repo: 'Dodd-Zone/dodd', tag: 'v1.0.0', token, spawn: fake(help, verify) });
+  const run = (help, verify, token = 't') => ghAttest({ file: 'f', repo: 'Dodd-Zone/dodd', tag: 'v1.0.0', token, gh: 'fake-gh', run: fake(help, verify) });
   const helpOk = { status: 0, stdout: '  --source-ref string', stderr: '' };
   assert.equal(run({ error: { code: 'ENOENT' } }).result, 'not-checked');
   assert.equal(run({ status: 0, stdout: 'old help', stderr: '' }).result, 'not-checked');

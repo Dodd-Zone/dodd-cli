@@ -1,66 +1,65 @@
-// A copy of the core's ops/scripts/lib/release-fetch.mjs (Dodd-Zone/dodd, PR 4): fetch
-// and verify a release artifact. test/sync-core.test.mjs runs both copies against the
-// same local fixture server, and checks that the code after the imports is the core's
-// byte for byte. Change the core first, then copy the change here.
+// Fetch and verify a release artifact (docs/shipping.md, "Upgrading", "Release
+// artifacts from GitHub"). It finds a release of a Dodd-Zone repository through the
+// GitHub Releases API (or in a local folder, `--from`), picks this platform's
+// tarball, downloads it with resume into <org>/versions/cache/, and checks it before
+// anything reads it:
 //
-// For now this copy runs ahead of the core: it already has the fixes the core's PR 4
-// review asked for (compare against refs/heads/main, a lock on the download folder, no
-// receipt or rejected file left after a failed run, stricter gh classification, gh
-// found on PATH only). When
-// the core's fixed file lands, copy it here verbatim; the sync test fails until then.
-//
-// It finds a release of a Dodd-Zone repository through the GitHub Releases API (or in
-// a local folder, `--from`), picks this platform's tarball, downloads it with resume
-// into <org>/versions/cache/, and checks it before anything reads it:
-//
-//   1. the tag names a commit, and that commit is on the repo's main (compare API);
-//   2. the manifest asset and the tarball hash to their SHA256SUMS lines (and to
-//      the digests the Releases API reports, when it has them);
-//   3. the manifest is valid and names this repo, version, tag, commit and platform;
-//   4. `gh attestation verify`, when gh is installed and signed in (ATTESTATION_POLICY);
+//   1. the tag names a commit, and that commit is on the repo's main branch (compare API);
+//   2. SHA256SUMS, the manifest asset and the tarball hash to the digests the Releases
+//      API lists (when it has them), and the manifest asset and tarball to their
+//      SHA256SUMS lines;
+//   3. the manifest is valid and names this repo, version, tag commit and platform;
+//   4. `gh attestation verify`, when gh can run it (ATTESTATION_POLICY);
 //   5. only then is the tarball gunzipped (bounded by the manifest's size) and read:
 //      its dodd-release.json must equal the manifest asset byte for byte and its
 //      files must be exactly the manifest's.
 //
-// It writes a receipt of what was checked beside the cached files. It extracts and
-// runs nothing: src/install.mjs does that.
+// One run at a time per artifact (a lock file in its cache folder). The receipt of what
+// was checked is removed when a run starts and written only when every check passed.
+// It extracts and runs nothing: installing the entries is the versions layout's step.
+// Dependency-free on purpose: the bootstrap CLI carries a copy.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
-import { CORE_REPO, MANIFEST_FILE, artifactFileName, readTar, sha256File, validateManifest } from './artifact.mjs';
+import { CORE_REPO, MANIFEST_FILE, artifactFileName, readTar, sha256File, validateManifest } from './release-artifact.mjs';
+import { pruneTombstones, releaseLock, takeLock } from '../locks.mjs';
 
 export const GITHUB_API = 'https://api.github.com';
 export const GITHUB_WEB = 'https://github.com';
+/** The host gh is asked about: never GH_HOST's (an Enterprise host would get the wrong token). */
+export const GITHUB_HOST = 'github.com';
 /** Only releases of this owner's repositories are fetched (TRUSTED_SOURCES' `dodd-zone` owner). */
 export const TRUSTED_OWNER = CORE_REPO.split('/')[0];
 export const MAIN_BRANCH = 'main';
-/** The compare API's base: fully qualified, so a tag or another ref named `main` cannot stand in for the branch. */
+/** Fully qualified, so a tag that happens to be called `main` cannot stand in for the branch. */
 export const MAIN_REF = `refs/heads/${MAIN_BRANCH}`;
 export const SUMS_ASSET = 'SHA256SUMS';
 /** The workflow that builds and attests release artifacts. */
 export const RELEASE_WORKFLOW = '.github/workflows/release-artifacts.yml';
 export const RECEIPT_SCHEMA = 'dodd.release-receipt/1';
 export const RECEIPT_NAME = 'receipt.json';
+/** Fetch locks live in <cacheDir>/.locks/, one per artifact (tombstones in .locks/old/), outside the artifact folders. */
+export const LOCKS_DIR = '.locks';
 /**
- * Owner question Q3, default advisory: an attestation that cannot be checked (no gh,
- * gh not signed in, an offline source) is recorded as `not-checked` and the fetch goes
- * on; one that gh checks and rejects stops it. `required` also stops on `not-checked`.
+ * Owner question Q3, default advisory: an attestation gh cannot check (gh missing or
+ * too old, no token, an offline source) is recorded as `not-checked` and the fetch goes
+ * on; anything else that is not `verified` stops it. `required` also stops on `not-checked`.
  */
 export const ATTESTATION_POLICY = 'advisory';
 const MiB = 2 ** 20;
 export const FETCH_LIMITS = Object.freeze({
-  apiBytes: 32 * MiB, sumsBytes: 64 * 1024, manifestBytes: 64 * MiB, tarballBytes: 2 * 2 ** 30,
-  /** The most a tarball may gunzip to, whatever its manifest says. */
-  unpackedBytes: 4 * 2 ** 30 + 256 * MiB,
+  apiBytes: 32 * MiB, sumsBytes: 64 * 1024, manifestBytes: 64 * MiB, tarballBytes: 2 ** 30,
+  /** The most a tarball may gunzip to (in memory), whatever its manifest says. A core artifact is about 260 MB. */
+  unpackedBytes: 2 * 2 ** 30,
 });
 const TAG = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const SHA1 = /^[0-9a-f]{40}$/;
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 
 export class FetchError extends Error {
-  /** `code`: rate-limit, not-found, auth, http, network, no-asset, ambiguous, untrusted, off-main, sums, digest, manifest, oversize, attestation, busy, usage. */
+  /** `code`: rate-limit, not-found, auth, http, network, no-asset, ambiguous, untrusted, off-main, sums, digest, manifest, oversize, attestation, busy, io, usage. */
   constructor(code, message) {
     super(message);
     this.code = code;
@@ -71,6 +70,7 @@ const fail = (code, message) => {
 };
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const short = (sha) => sha.slice(0, 12);
+const apiDigest = (d) => /^sha256:([0-9a-fA-F]{64})$/.exec(d ?? '')?.[1].toLowerCase() ?? null;
 
 // ------------------------------------------------------------------ names
 
@@ -100,34 +100,51 @@ export function parseSums(text) {
 // ------------------------------------------------------------------ token, http
 
 /**
- * The gh executable as an absolute path, from PATH's absolute entries only, or null.
- * Never a bare `gh`: on Windows that would also run a gh.exe from the current folder.
+ * The absolute path of gh, from PATH's absolute entries only: never the current folder
+ * (Windows searches it first when a bare `gh` is spawned, so a planted gh.exe there
+ * would get the token and could answer `verified`), an empty entry or a relative one.
+ * Windows looks for gh.exe only (a .cmd shim needs a shell). Null when there is none.
  */
-export function findGh({ env = process.env, platform = process.platform } = {}) {
+export function findGh({ env = process.env, platform = process.platform, cwd = process.cwd() } = {}) {
+  const win = platform === 'win32';
+  const impl = win ? path.win32 : path.posix;
   const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
-  const impl = platform === 'win32' ? path.win32 : path.posix;
-  const name = platform === 'win32' ? 'gh.exe' : 'gh';
-  for (const dir of (key ? env[key] : '').split(impl.delimiter)) {
-    if (!dir || !impl.isAbsolute(dir)) continue;
-    const file = impl.join(dir, name);
-    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+  const absolute = (d) => (win ? /^([A-Za-z]:[\\/]|\\\\[^\\/])/.test(d) : d.startsWith('/'));
+  const here = impl.resolve(cwd);
+  for (const raw of (key ? env[key] : '').split(impl.delimiter)) {
+    const d = raw.trim().replace(/^"(.*)"$/, '$1');
+    if (!d || !absolute(d)) continue;
+    const dir = impl.resolve(d);
+    if (win ? dir.toLowerCase() === here.toLowerCase() : dir === here) continue;
+    const p = impl.join(dir, win ? 'gh.exe' : 'gh');
+    try {
+      if (fs.statSync(p).isFile()) {
+        if (!win) fs.accessSync(p, fs.constants.X_OK);
+        return p;
+      }
+    } catch { /* not here */ }
   }
   return null;
 }
 
-/** A token for the GitHub API when one is at hand: GH_TOKEN, GITHUB_TOKEN, else `gh auth token --hostname github.com`; null without one. Never printed. */
-export function resolveToken({ env = process.env, gh = findGh({ env }) } = {}) {
+/** A token for github.com's API when one is at hand: GH_TOKEN, GITHUB_TOKEN, else `gh auth token --hostname github.com`; null without one. Never printed. */
+export function resolveToken({ env = process.env, gh = findGh({ env }), run = spawnSync } = {}) {
   const t = (env.GH_TOKEN || env.GITHUB_TOKEN || '').trim();
   if (t) return t;
   if (!gh) return null;
-  const r = spawnSync(gh, ['auth', 'token', '--hostname', 'github.com'], { encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const r = run(gh, ['auth', 'token', '--hostname', GITHUB_HOST], { encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
 }
+
+const overDeadline = (ctx) => {
+  if (Date.now() > ctx.deadline) fail('network', `the fetch took longer than ${Math.round(ctx.deadlineMs / 60_000)} min; run again to resume`);
+};
 
 /** GET with manual redirects (never from HTTPS to HTTP), an idle timeout, and the token only for the API origin. */
 async function open(ctx, url, { accept = '*/*', range = null } = {}) {
   let at = new URL(url);
   for (let hop = 0; hop <= 5; hop++) {
+    overDeadline(ctx);
     const headers = { 'user-agent': 'dodd-release-fetch', accept };
     if (at.origin === ctx.api.origin) {
       headers['x-github-api-version'] = '2022-11-28';
@@ -139,7 +156,7 @@ async function open(ctx, url, { accept = '*/*', range = null } = {}) {
     idle.arm();
     let res;
     try {
-      res = await fetch(at, { headers, redirect: 'manual', signal: ac.signal });
+      res = await ctx.fetch(at, { headers, redirect: 'manual', signal: ac.signal });
     } catch (e) {
       idle.stop();
       fail('network', `could not reach ${at.host}: ${e.cause?.code || e.cause?.message || e.message}`);
@@ -158,7 +175,7 @@ async function open(ctx, url, { accept = '*/*', range = null } = {}) {
 }
 
 /** Read a body into memory, refusing more than `max` bytes. */
-async function readBody({ res, idle }, max, what) {
+async function readBody(ctx, { res, idle }, max, what) {
   const declared = Number(res.headers.get('content-length'));
   if (declared > max) fail('oversize', `${what} is ${declared} bytes, over the ${max}-byte limit`);
   const chunks = [];
@@ -166,6 +183,7 @@ async function readBody({ res, idle }, max, what) {
   try {
     for await (const c of res.body ?? []) {
       idle.arm();
+      overDeadline(ctx);
       n += c.length;
       if (n > max) fail('oversize', `${what} is over the ${max}-byte limit`);
       chunks.push(c);
@@ -193,24 +211,28 @@ function apiError(ctx, res, what) {
   return new FetchError('http', `reading ${what} failed: HTTP ${res.status}.`);
 }
 
+/** An API GET as JSON; a 5xx is retried once. */
 async function apiJson(ctx, p, what) {
-  const o = await open(ctx, new URL(p, ctx.api), { accept: 'application/vnd.github+json' });
-  if (!o.res.ok) {
-    o.idle.stop();
-    await o.res.body?.cancel();
-    throw apiError(ctx, o.res, what);
-  }
-  const body = await readBody(o, FETCH_LIMITS.apiBytes, what);
-  try {
-    return JSON.parse(body.toString('utf8'));
-  } catch {
-    fail('http', `${what}: the response is not JSON.`);
+  for (let attempt = 1; ; attempt++) {
+    const o = await open(ctx, new URL(p, ctx.api), { accept: 'application/vnd.github+json' });
+    if (!o.res.ok) {
+      o.idle.stop();
+      await o.res.body?.cancel();
+      if (o.res.status >= 500 && attempt < 2) continue;
+      throw apiError(ctx, o.res, what);
+    }
+    const body = await readBody(ctx, o, FETCH_LIMITS.apiBytes, what);
+    try {
+      return JSON.parse(body.toString('utf8'));
+    } catch {
+      fail('http', `${what}: the response is not JSON.`);
+    }
   }
 }
 
 /**
- * Download `url` into `part`, resuming a partial file with a Range request. Retries
- * an interrupted transfer up to `attempts` times; a later run resumes what is left.
+ * Download `url` into `part`, resuming a partial file with a Range request. Retries an
+ * interrupted transfer (or a 5xx) up to `attempts` times; a later run resumes what is left.
  */
 async function downloadTo(ctx, url, part, size, what, attempts = 3) {
   for (let attempt = 1; ; attempt++) {
@@ -232,31 +254,26 @@ async function downloadTo(ctx, url, part, size, what, attempts = 3) {
 async function transfer(ctx, url, part, have, size, what) {
   const o = await open(ctx, url, { range: have ? `bytes=${have}-` : null });
   const { res } = o;
+  const refuse = async (code, msg, { restart = false } = {}) => {
+    o.idle.stop();
+    await res.body?.cancel();
+    if (restart) fs.rmSync(part, { force: true });
+    fail(code, msg);
+  };
   let start = 0;
   if (res.status === 206) {
     const m = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(res.headers.get('content-range') ?? '');
     if (m && Number(m[1]) === have && (m[3] === '*' || Number(m[3]) === size)) start = have;
-    else {
-      o.idle.stop();
-      await res.body?.cancel();
-      fs.rmSync(part, { force: true });
-      fail('network', `the server resumed ${what} at the wrong place; starting over`);
-    }
-  } else if (res.status === 416) {
-    o.idle.stop();
-    await res.body?.cancel();
-    fs.rmSync(part, { force: true });
-    fail('network', `the server could not resume ${what}; starting over`);
-  } else if (res.status !== 200) {
-    o.idle.stop();
-    await res.body?.cancel();
-    fail(res.status === 404 ? 'not-found' : 'http', `downloading ${what} failed: HTTP ${res.status}.`);
-  }
+    else await refuse('network', `the server resumed ${what} at the wrong place; starting over`, { restart: true });
+  } else if (res.status === 416) await refuse('network', `the server could not resume ${what}; starting over`, { restart: true });
+  else if (res.status >= 500) await refuse('network', `downloading ${what} failed: HTTP ${res.status}`);
+  else if (res.status !== 200) await refuse(res.status === 404 ? 'not-found' : 'http', `downloading ${what} failed: HTTP ${res.status}.`);
   const fd = fs.openSync(part, start ? 'a' : 'w');
   let n = start;
   try {
     for await (const c of res.body ?? []) {
       o.idle.arm();
+      overDeadline(ctx);
       n += c.length;
       if (n > size) fail('oversize', `${what} is larger than the ${size} bytes the release lists`);
       for (let off = 0; off < c.length;) off += fs.writeSync(fd, c, off);
@@ -273,14 +290,18 @@ async function transfer(ctx, url, part, have, size, what) {
 
 // ------------------------------------------------------------------ GitHub release
 
-/** The release (`tag`, or the latest), its tag's commit, and that the commit is on main. */
-async function githubRelease(ctx, repo, tag) {
+/** The release (`tag`, or the latest non-prerelease): { tag, assets }. */
+async function findRelease(ctx, repo, tag) {
   const what = tag ? `release ${tag} of ${repo}` : `the latest release of ${repo}`;
   const rel = await apiJson(ctx, `/repos/${repo}/releases/${tag ? `tags/${tag}` : 'latest'}`, what);
-  if (!rel || typeof rel !== 'object' || rel.draft || !TAG.test(rel.tag_name ?? '') || (tag && rel.tag_name !== tag)) {
+  if (!rel || typeof rel !== 'object' || rel.draft || (!tag && rel.prerelease) || !TAG.test(rel.tag_name ?? '') || (tag && rel.tag_name !== tag)) {
     fail('not-found', `${what} is not a published release with a v<X.Y.Z> tag.`);
   }
-  tag = rel.tag_name;
+  return { tag: rel.tag_name, assets: Array.isArray(rel.assets) ? rel.assets : [] };
+}
+
+/** The tag's commit (annotated tags peeled), checked to be on main. */
+async function tagCommitOnMain(ctx, repo, tag) {
   let obj = (await apiJson(ctx, `/repos/${repo}/git/ref/tags/${tag}`, `tag ${tag}`))?.object;
   for (let i = 0; obj?.type === 'tag' && SHA1.test(obj.sha) && i < 3; i++) obj = (await apiJson(ctx, `/repos/${repo}/git/tags/${obj.sha}`, `tag ${tag}`))?.object;
   if (obj?.type !== 'commit' || !SHA1.test(obj.sha ?? '')) fail('not-found', `tag ${tag} of ${repo} does not name a commit.`);
@@ -289,19 +310,18 @@ async function githubRelease(ctx, repo, tag) {
   if (!['behind', 'identical'].includes(cmp?.status) || cmp?.merge_base_commit?.sha !== commit) {
     fail('off-main', `${tag} (${short(commit)}) is not on ${repo}'s ${MAIN_BRANCH} branch (compare: ${cmp?.status ?? 'no status'}); only tags on ${MAIN_BRANCH} are releases.`);
   }
-  return { tag, commit, assets: Array.isArray(rel.assets) ? rel.assets : [] };
+  return commit;
 }
 
-/** The release asset called `name`, checked: uploaded, under the release's download URL, within `max` bytes. */
+/** The release asset called `name`, checked: uploaded, under the release's download URL, 1 to `max` bytes. */
 function pickAsset(ctx, repo, tag, assets, name, max) {
   const a = assets.find((x) => x?.name === name);
   if (!a) return null;
   const want = `${ctx.web.origin}/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`;
   if (a.browser_download_url !== want) fail('untrusted', `asset ${name} is not served from ${repo}'s release ${tag}.`);
   if (a.state && a.state !== 'uploaded') fail('no-asset', `asset ${name} is not fully uploaded (${a.state}).`);
-  if (!Number.isInteger(a.size) || a.size < 0 || a.size > max) fail('oversize', `asset ${name} is ${a.size} bytes, over the ${max}-byte limit.`);
-  const digest = /^sha256:([0-9a-f]{64})$/.exec(a.digest ?? '')?.[1] ?? null;
-  return { name, url: want, size: a.size, digest };
+  if (!Number.isInteger(a.size) || a.size < 1 || a.size > max) fail(a.size === 0 ? 'no-asset' : 'oversize', `asset ${name} is ${a.size} bytes${a.size === 0 ? ' (empty)' : `, over the ${max}-byte limit`}.`);
+  return { name, url: want, size: a.size, digest: apiDigest(a.digest) };
 }
 
 function noAsset(names, have, where, name) {
@@ -318,20 +338,22 @@ export function attestationArgs({ file, repo, tag }) {
 }
 
 /**
- * Run gh: { result: verified | failed | not-checked, reason? }. Only a gh that cannot
- * check is not-checked: not installed, too old for `attestation verify --source-ref`,
- * or not signed in. Anything gh tried and did not finish (a timeout, too much output,
- * "no attestations found", another error) is failed. `spawn` is for tests.
+ * Run gh: { result: verified | failed | not-checked, reason? }. Only "gh cannot do the
+ * check" is not-checked: gh missing, a gh too old for --source-ref, or no token. Anything
+ * else that is not a verified result (a rejection, no attestation, a timeout) is failed.
  */
-export function ghAttest({ file, repo, tag, token, gh, env = process.env, spawn = spawnSync }) {
-  if (gh === undefined) gh = findGh({ env });
-  const opts = { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * MiB, env: { ...env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' } };
-  const help = gh ? spawn(gh, ['attestation', 'verify', '--help'], { ...opts, timeout: 30_000 }) : { error: { code: 'ENOENT' } };
-  if (help.error?.code === 'ENOENT') return { result: 'not-checked', reason: 'gh is not installed' };
-  if (help.error) return { result: 'failed', reason: `gh did not answer (${help.error.code || help.error.message})` };
-  if (!`${help.stdout}${help.stderr}`.includes('--source-ref')) return { result: 'not-checked', reason: 'gh is too old for attestation verify --source-ref (update gh)' };
+export function ghAttest({ file, repo, tag, token, env = process.env, gh = findGh({ env }), run = spawnSync }) {
+  const genv = { ...env, GH_HOST: GITHUB_HOST, GH_PROMPT_DISABLED: '1', ...(token ? { GH_TOKEN: token } : {}) };
+  const opts = { encoding: 'utf8', windowsHide: true, env: genv };
+  const help = gh ? run(gh, ['attestation', 'verify', '--help'], { ...opts, timeout: 30_000 }) : { error: { code: 'ENOENT' } };
+  if (help.error?.code === 'ENOENT') return { result: 'not-checked', reason: 'gh was not found on PATH or could not be run' };
+  if (help.error) return { result: 'failed', reason: `gh did not run (${help.error.code || help.error.message})` };
+  // Too old only when gh answered and lacks the flag, or says it does not know the command; any other error is a failure.
+  const tooOld = (help.status === 0 && !`${help.stdout}${help.stderr}`.includes('--source-ref')) || (help.status !== 0 && /unknown (command|flag)/i.test(`${help.stderr}`));
+  if (tooOld) return { result: 'not-checked', reason: 'gh is too old for attestation verify --source-ref (update gh)' };
+  if (help.status !== 0) return { result: 'failed', reason: `gh attestation verify --help failed: ${`${help.stderr || ''}`.split(/\r?\n/).find((x) => x.trim())?.trim().slice(0, 200) ?? `exit ${help.status}`}` };
   if (!token) return { result: 'not-checked', reason: 'gh is not signed in (gh auth login)' };
-  const r = spawn(gh, attestationArgs({ file, repo, tag }), { ...opts, timeout: 180_000, env: { ...opts.env, GH_TOKEN: token } });
+  const r = run(gh, attestationArgs({ file, repo, tag }), { ...opts, timeout: 180_000, maxBuffer: 16 * MiB });
   if (r.error) return { result: 'failed', reason: `gh attestation verify did not finish (${r.error.code || r.error.message})` };
   if (r.status === 0) {
     try {
@@ -368,10 +390,10 @@ export function unpackedLimit(manifest, manifestBytes) {
 }
 
 /**
- * Gunzip and read a tarball whose digest is already checked (`sha256`: the bytes read
+ * Gunzip and read a tarball whose digest is already checked (`sha256Hex`: the bytes read
  * must still hash to it), bounded by its manifest, and check its entries: the inner
  * dodd-release.json equals the manifest asset, and the files are exactly the manifest's
- * (path, size, SHA-256). Returns readTar's entries.
+ * (regular files; path, size, SHA-256). Returns { entries, size } (size: the bytes read).
  */
 export async function readArtifact(tarball, sha256Hex, manifest, manifestBuf) {
   const limit = unpackedLimit(manifest, manifestBuf.length);
@@ -401,14 +423,28 @@ export async function readArtifact(tarball, sha256Hex, manifest, manifestBuf) {
     want.delete(e.path);
   }
   if (want.size) fail('manifest', `${path.basename(tarball)} lacks ${want.size} file(s) the manifest lists (${[...want.keys()][0]}).`);
-  return entries;
+  return { entries, size: packed.length };
 }
 
-/** Codes of a file that failed a check (as opposed to a download that stopped). */
-const REJECTED = new Set(['sums', 'digest', 'manifest', 'attestation', 'oversize']);
+const tmpName = (file) => `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+function writeAtomic(file, text) {
+  const tmp = tmpName(file);
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, file);
+}
 
-const pidAlive = (pid) => {
-  if (!Number.isInteger(pid) || pid <= 0) return true; // a lock being written: treat as held
+/** Check a cached file against its digest(s); a match renames `<file>.part` into place. */
+function settle(part, file, sum, fromApi, name) {
+  const got = sha256File(part);
+  if (got !== sum || (fromApi && fromApi !== sum)) {
+    fs.rmSync(part, { force: true });
+    fail('digest', `${name} hashes to ${short(got)}…, but ${got !== sum ? `SHA256SUMS says ${short(sum)}…` : `the Releases API says ${short(fromApi)}…`}; the download was deleted.`);
+  }
+  fs.renameSync(part, file);
+  return got;
+}
+
+const alive = (pid) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -417,42 +453,41 @@ const pidAlive = (pid) => {
   }
 };
 
-/** An exclusive lock on a download folder for one run; a lock left by a dead process is taken over. */
-function lockDir(dir) {
-  const file = path.join(dir, '.lock');
-  for (let attempt = 0; attempt < 2; attempt++) {
+/** The lock file of one artifact's fetch. */
+export const lockFileFor = (cacheDir, stem) => path.join(cacheDir, LOCKS_DIR, `${stem}.lock`);
+
+/**
+ * Take one artifact's fetch lock with the core's lock module (locks.mjs: one winner by
+ * hard link, takeover of a stale lock one taker at a time through `<file>.takeover`).
+ * Stale: its process no longer runs, or it cannot be read and is older than
+ * UNREADABLE_GRACE_MS. No age limit: a download may outlast any. Returns the release
+ * function; throws FetchError `busy` naming the file to delete.
+ */
+export function lockArtifact(file) {
+  const taken = takeLock(file, { pid: process.pid, startedAt: new Date().toISOString(), by: 'fetch-release' }, {
+    isStale: (h) => !!h.unreadable || !Number.isInteger(h.pid) || !alive(h.pid),
+  });
+  if (!taken.ok) {
+    const pid = taken.holder?.pid;
+    fail('busy', `another fetch of ${path.basename(file, '.lock')} is running${Number.isInteger(pid) ? ` (process ${pid})` : ` (${taken.why})`}; wait for it, or delete ${file} if none runs.`);
+  }
+  return () => {
+    releaseLock(file);
+    pruneTombstones(path.dirname(file));
+  };
+}
+
+const samePath = (a, b) => {
+  const real = (p) => {
     try {
-      fs.writeFileSync(file, `${process.pid}\n`, { flag: 'wx' });
-      return () => fs.rmSync(file, { force: true });
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
+      return fs.realpathSync.native(p);
+    } catch {
+      return path.resolve(p);
     }
-    let pid = 0;
-    try {
-      pid = Number(fs.readFileSync(file, 'utf8').trim());
-    } catch { /* removed meanwhile */ }
-    if (pidAlive(pid)) fail('busy', `${dir} is in use by another run (process ${pid || 'unknown'}); wait for it, or delete ${file} if none runs.`);
-    fs.rmSync(file, { force: true });
-  }
-  fail('busy', `could not lock ${dir}.`);
-}
-
-function writeAtomic(file, text) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
-}
-
-/** Check a cached file against its digest(s); a match renames `<file>.part` into place. */
-function settle(part, file, sum, apiDigest, name) {
-  const got = sha256File(part);
-  if (got !== sum || (apiDigest && apiDigest !== sum)) {
-    fs.rmSync(part, { force: true });
-    fail('digest', `${name} hashes to ${short(got)}…, but ${got !== sum ? `SHA256SUMS says ${short(sum)}…` : `the Releases API says ${short(apiDigest)}…`}; the download was deleted.`);
-  }
-  fs.renameSync(part, file);
-  return got;
-}
+  };
+  const [x, y] = [real(a), real(b)];
+  return process.platform === 'win32' || process.platform === 'darwin' ? x.toLowerCase() === y.toLowerCase() : x === y;
+};
 
 // ------------------------------------------------------------------ fetchRelease
 
@@ -463,15 +498,27 @@ function settle(part, file, sum, apiDigest, name) {
  * (default: the latest release; required to pick among several in `from`), platform and
  * arch (default: this machine; both null for a platform-neutral pack), from (a folder
  * with the tarball, its manifest asset and SHA256SUMS: offline, no API), token (default
- * resolveToken()), attest (default ghAttest), policy (ATTESTATION_POLICY), api/web
- * (GitHub's origins; tests point them at a local server), idleMs, now.
+ * resolveToken()), attest (default ghAttest), policy (ATTESTATION_POLICY), idleMs and
+ * deadlineMs (default 60 s and 30 min), now; api, web and fetch (GitHub's origins and
+ * the HTTP client; tests replace them).
  *
- * Returns { dir, tarball, manifest, manifestBytes, entries, receipt }. Throws FetchError.
+ * Returns { dir, tarball, manifest, manifestBytes, entries, receipt }. Throws FetchError: a
+ * file-system error (a cache path that is a file, a lock that is a folder, no permission)
+ * comes back as code `io`, never raw.
  */
 export async function fetchRelease(opts) {
+  try {
+    return await fetchUnwrapped(opts);
+  } catch (e) {
+    if (e instanceof FetchError || !/^E[A-Z0-9]+$/.test(e?.code ?? '')) throw e;
+    throw new FetchError('io', `a file operation failed (${e.code}${e.path ? ` on ${e.path}` : ''}); check the cache folder and the --from folder.`);
+  }
+}
+
+async function fetchUnwrapped(opts) {
   const {
     repo, name, tag = null, from = null, cacheDir, policy = ATTESTATION_POLICY, attest = ghAttest,
-    api = GITHUB_API, web = GITHUB_WEB, idleMs = 60_000, now = () => new Date(),
+    api = GITHUB_API, web = GITHUB_WEB, idleMs = 60_000, deadlineMs = 30 * 60_000, now = () => new Date(),
   } = opts;
   const [platform, arch] = 'platform' in opts ? [opts.platform, opts.arch] : [process.platform, process.arch];
   if (!REPO.test(repo ?? '') || repo.split('/')[0].toLowerCase() !== TRUSTED_OWNER.toLowerCase()) fail('untrusted', `${repo} is not a ${TRUSTED_OWNER} repository.`);
@@ -482,119 +529,147 @@ export async function fetchRelease(opts) {
   if (!cacheDir) fail('usage', 'cacheDir is required.');
   if (!['advisory', 'required'].includes(policy)) fail('usage', `unknown attestation policy ${policy}.`);
   const token = from ? null : 'token' in opts ? opts.token : resolveToken();
-  const ctx = { api: new URL(api), web: new URL(web), token, idleMs };
+  const ctx = { api: new URL(api), web: new URL(web), token, idleMs, deadlineMs, deadline: Date.now() + deadlineMs, fetch: opts.fetch ?? globalThis.fetch };
 
+  // Which release: this fixes the version, and so the cache folder.
   let version;
-  let commit;
-  let pick;
+  let rel = null;
+  let files = [];
   if (from) {
     if (!fs.statSync(from, { throwIfNoEntry: false })?.isDirectory()) fail('usage', `--from ${from} is not a folder.`);
-    const files = fs.readdirSync(from);
+    files = fs.readdirSync(from);
     const tail = platform ? `-${platform}-${arch}.tar.gz` : '.tar.gz';
     const found = files.filter((f) => f.startsWith(`${name}-`) && f.endsWith(tail))
       .map((f) => f.slice(name.length + 1, -tail.length)).filter((v) => /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v) && (!tag || `v${v}` === tag));
-    const names0 = assetNames({ name, version: tag ? tag.slice(1) : 'X.Y.Z', platform, arch });
-    if (!found.length) throw noAsset(names0, files, `--from ${from}`, name);
+    if (!found.length) throw noAsset(assetNames({ name, version: tag ? tag.slice(1) : 'X.Y.Z', platform, arch }), files, `--from ${from}`, name);
     if (found.length > 1) fail('ambiguous', `--from ${from} holds ${found.length} releases (${found.join(', ')}); pick one with --tag.`);
     version = found[0];
-    const names = assetNames({ name, version, platform, arch });
-    const local = (n, max) => {
-      const st = fs.lstatSync(path.join(from, n), { throwIfNoEntry: false });
-      if (!st?.isFile()) return null;
-      if (st.size > max) fail('oversize', `${n} is ${st.size} bytes, over the ${max}-byte limit.`);
-      return { name: n, src: path.join(from, n), size: st.size, digest: null };
-    };
-    pick = { names, tarball: local(names.tarball, FETCH_LIMITS.tarballBytes), manifest: local(names.manifest, FETCH_LIMITS.manifestBytes), sums: names.sums.map((n) => local(n, FETCH_LIMITS.sumsBytes)).find(Boolean) };
-    if (!pick.manifest) fail('no-asset', `--from ${from} has no ${names.manifest}.`);
-    if (!pick.sums) fail('sums', `--from ${from} has no ${SUMS_ASSET} (or ${names.tarball}.sha256).`);
   } else {
-    const rel = await githubRelease(ctx, repo, tag);
+    rel = await findRelease(ctx, repo, tag);
     version = rel.tag.slice(1);
-    commit = rel.commit;
-    const names = assetNames({ name, version, platform, arch });
-    const get = (n, max) => pickAsset(ctx, repo, rel.tag, rel.assets, n, max);
-    pick = { names, tarball: get(names.tarball, FETCH_LIMITS.tarballBytes), manifest: get(names.manifest, FETCH_LIMITS.manifestBytes), sums: names.sums.map((n) => get(n, FETCH_LIMITS.sumsBytes)).find(Boolean) };
-    if (!pick.tarball) throw noAsset(names, rel.assets.map((a) => a?.name ?? ''), `release ${rel.tag} of ${repo}`, name);
-    if (!pick.manifest) fail('no-asset', `release ${rel.tag} of ${repo} has no ${names.manifest}.`);
-    if (!pick.sums) fail('sums', `release ${rel.tag} of ${repo} has no ${SUMS_ASSET}.`);
   }
-  const { names } = pick;
-  const tagName = `v${version}`;
-  if (!pick.tarball) throw noAsset(names, [], `--from ${from}`, name);
-
+  const names = assetNames({ name, version, platform, arch });
   const dir = path.join(cacheDir, names.tarball.replace(/\.tar\.gz$/, ''));
+  if (from && samePath(from, dir)) fail('usage', `--from ${from} is the cache folder itself; point it at the folder the files were downloaded to.`);
   fs.mkdirSync(dir, { recursive: true });
-  const manifestFile = path.join(dir, names.manifest);
-  const tarball = path.join(dir, names.tarball);
-  const sumsFile = path.join(dir, SUMS_ASSET);
-  const unlock = lockDir(dir);
+  const unlock = lockArtifact(lockFileFor(cacheDir, path.basename(dir)));
+  const receiptFile = path.join(dir, RECEIPT_NAME);
   try {
-    // A receipt only ever sits beside the files it describes: drop the old one first.
-    fs.rmSync(path.join(dir, RECEIPT_NAME), { force: true });
-    // Copy (offline) or download into <file>.part; nothing is read before its digest matches.
-    // Only the tarball resumes a part left by an earlier run; the small files start over.
-    const bring = async (a, file, { resume = false } = {}) => {
-      const part = `${file}.part`;
-      if (!resume || a.src) fs.rmSync(part, { force: true });
-      if (a.src) fs.copyFileSync(a.src, part);
-      else await downloadTo(ctx, a.url, part, a.size, a.name);
-      return part;
-    };
-    fs.rmSync(sumsFile, { force: true });
-    const sumsPart = await bring(pick.sums, sumsFile);
-    const sums = parseSums(fs.readFileSync(sumsPart, 'utf8'));
-    fs.renameSync(sumsPart, sumsFile);
-    const sumOf = (n) => sums.get(n) ?? fail('sums', `${pick.sums.name} has no line for ${n}.`);
-
-    fs.rmSync(manifestFile, { force: true });
-    const manifestSha = settle(await bring(pick.manifest, manifestFile), manifestFile, sumOf(names.manifest), pick.manifest.digest, names.manifest);
-    const manifestBuf = fs.readFileSync(manifestFile);
-    if (sha256(manifestBuf) !== manifestSha) fail('digest', `${names.manifest} changed while it was read.`);
-    const manifest = checkManifest(manifestBuf, { asset: names.manifest, repo, name, version, commit, platform, arch, tarball: names.tarball });
-    commit ??= manifest.commit;
-
-    const tarSum = sumOf(names.tarball);
-    let tarSha;
-    if (fs.existsSync(tarball) && sha256File(tarball) === tarSum && (!pick.tarball.digest || pick.tarball.digest === tarSum)) tarSha = tarSum; // a cached copy
-    else {
-      fs.rmSync(tarball, { force: true });
-      const resumed = !pick.tarball.src && fs.existsSync(`${tarball}.part`);
-      let part = await bring(pick.tarball, tarball, { resume: true });
-      try {
-        tarSha = settle(part, tarball, tarSum, pick.tarball.digest, names.tarball);
-      } catch (e) {
-        // A part left by an earlier run may hold bytes of another upload: one fresh download.
-        if (e.code !== 'digest' || !resumed) throw e;
-        part = await bring(pick.tarball, tarball);
-        tarSha = settle(part, tarball, tarSum, pick.tarball.digest, names.tarball);
-      }
-    }
-
-    const attestation = from ? { result: 'not-checked', reason: 'offline source (--from)' } : await attest({ file: tarball, repo, tag: tagName, token });
-    if (attestation.result === 'failed' || (policy === 'required' && attestation.result !== 'verified')) {
-      fail('attestation', `the attestation of ${names.tarball} is ${attestation.result}${attestation.reason ? `: ${attestation.reason}` : ''}.`);
-    }
-
-    const entries = await readArtifact(tarball, tarSha, manifest, manifestBuf);
-    const receipt = {
-      schema: RECEIPT_SCHEMA, repo, name, version, tag: tagName, commit, platform: platform ?? null, arch: arch ?? null,
-      source: from ? 'folder' : 'github',
-      assets: {
-        tarball: { name: names.tarball, size: fs.statSync(tarball).size, sha256: tarSha },
-        manifest: { name: names.manifest, size: manifestBuf.length, sha256: manifestSha },
-        sums: { name: pick.sums.name, sha256: sha256File(sumsFile) },
-      },
-      onMain: from ? 'not-checked-offline' : 'verified',
-      attestation: { policy, ...attestation },
-      verifiedAt: now().toISOString(),
-    };
-    writeAtomic(path.join(dir, RECEIPT_NAME), `${JSON.stringify(receipt, null, 2)}\n`);
-    return { dir, tarball, manifest, manifestBytes: manifestBuf, entries, receipt };
+    fs.rmSync(receiptFile, { force: true });
+    const res = await verifyInto(ctx, { repo, name, version, platform, arch, from, files, rel, names, dir, policy, attest, token });
+    res.receipt.verifiedAt = now().toISOString();
+    writeAtomic(receiptFile, `${JSON.stringify(res.receipt, null, 2)}\n`);
+    return res;
   } catch (e) {
-    // Files that failed a check are not kept for the next run; a partial download is.
-    if (e instanceof FetchError && REJECTED.has(e.code)) for (const file of [tarball, manifestFile, sumsFile]) fs.rmSync(file, { force: true });
+    fs.rmSync(receiptFile, { force: true });
     throw e;
   } finally {
     unlock();
   }
+}
+
+async function verifyInto(ctx, { repo, name, version, platform, arch, from, files, rel, names, dir, policy, attest, token }) {
+  const tagName = `v${version}`;
+  let commit;
+  let pick;
+  if (from) {
+    const local = (n, max) => {
+      if (!files.includes(n)) return null;
+      const st = fs.lstatSync(path.join(from, n), { throwIfNoEntry: false });
+      if (!st?.isFile()) return null;
+      if (st.size < 1 || st.size > max) fail(st.size ? 'oversize' : 'no-asset', `${n} is ${st.size} bytes${st.size ? `, over the ${max}-byte limit` : ' (empty)'}.`);
+      return { name: n, src: path.join(from, n), size: st.size, digest: null };
+    };
+    pick = { tarball: local(names.tarball, FETCH_LIMITS.tarballBytes), manifest: local(names.manifest, FETCH_LIMITS.manifestBytes), sums: names.sums.map((n) => local(n, FETCH_LIMITS.sumsBytes)).find(Boolean) };
+    if (!pick.tarball) throw noAsset(names, files, `--from ${from}`, name);
+    if (!pick.manifest) fail('no-asset', `--from ${from} has no ${names.manifest}.`);
+    if (!pick.sums) fail('sums', `--from ${from} has no ${SUMS_ASSET} (or ${names.tarball}.sha256).`);
+  } else {
+    const get = (n, max) => pickAsset(ctx, repo, rel.tag, rel.assets, n, max);
+    pick = { tarball: get(names.tarball, FETCH_LIMITS.tarballBytes), manifest: get(names.manifest, FETCH_LIMITS.manifestBytes), sums: names.sums.map((n) => get(n, FETCH_LIMITS.sumsBytes)).find(Boolean) };
+    if (!pick.tarball) throw noAsset(names, rel.assets.map((a) => a?.name ?? ''), `release ${rel.tag} of ${repo}`, name);
+    if (!pick.manifest) fail('no-asset', `release ${rel.tag} of ${repo} has no ${names.manifest}.`);
+    if (!pick.sums) fail('sums', `release ${rel.tag} of ${repo} has no ${SUMS_ASSET}.`);
+    commit = await tagCommitOnMain(ctx, repo, rel.tag);
+  }
+
+  // Copy (offline) or download into <file>.part; nothing is read before its digest matches.
+  // Only the tarball resumes a part left by an earlier run; the small files start over.
+  const bring = async (a, file, { resume = false } = {}) => {
+    const part = `${file}.part`;
+    if (!resume || a.src) fs.rmSync(part, { force: true });
+    if (a.src) fs.copyFileSync(a.src, part);
+    else await downloadTo(ctx, a.url, part, a.size, a.name);
+    return part;
+  };
+  const sumsFile = path.join(dir, SUMS_ASSET);
+  fs.rmSync(sumsFile, { force: true });
+  const sumsPart = await bring(pick.sums, sumsFile);
+  const sumsBuf = fs.readFileSync(sumsPart);
+  if (pick.sums.digest && sha256(sumsBuf) !== pick.sums.digest) {
+    fs.rmSync(sumsPart, { force: true });
+    fail('digest', `${pick.sums.name} does not hash to the digest the Releases API lists; the download was deleted.`);
+  }
+  const sums = parseSums(sumsBuf.toString('utf8'));
+  fs.renameSync(sumsPart, sumsFile);
+  const sumOf = (n) => sums.get(n) ?? fail('sums', `${pick.sums.name} has no line for ${n}.`);
+
+  const manifestFile = path.join(dir, names.manifest);
+  const tarball = path.join(dir, names.tarball);
+  // From here a failure leaves no manifest or tarball that failed a check under its final name.
+  const discard = () => [manifestFile, tarball].forEach((f) => fs.rmSync(f, { force: true }));
+  fs.rmSync(manifestFile, { force: true });
+  const manifestSha = settle(await bring(pick.manifest, manifestFile), manifestFile, sumOf(names.manifest), pick.manifest.digest, names.manifest);
+  const manifestBuf = fs.readFileSync(manifestFile);
+  let manifest;
+  try {
+    if (sha256(manifestBuf) !== manifestSha) fail('digest', `${names.manifest} changed while it was read.`);
+    manifest = checkManifest(manifestBuf, { asset: names.manifest, repo, name, version, commit, platform, arch, tarball: names.tarball });
+  } catch (e) {
+    discard();
+    throw e;
+  }
+  commit ??= manifest.commit;
+
+  const tarSum = sumOf(names.tarball);
+  let tarSha;
+  if (fs.existsSync(tarball) && sha256File(tarball) === tarSum && (!pick.tarball.digest || pick.tarball.digest === tarSum)) tarSha = tarSum; // a cached copy
+  else {
+    fs.rmSync(tarball, { force: true });
+    const resumed = !pick.tarball.src && fs.existsSync(`${tarball}.part`);
+    let part = await bring(pick.tarball, tarball, { resume: true });
+    try {
+      tarSha = settle(part, tarball, tarSum, pick.tarball.digest, names.tarball);
+    } catch (e) {
+      // A part left by an earlier run may hold bytes of another upload: one fresh download.
+      if (e.code !== 'digest' || !resumed) throw e;
+      part = await bring(pick.tarball, tarball);
+      tarSha = settle(part, tarball, tarSum, pick.tarball.digest, names.tarball);
+    }
+  }
+
+  let attestation;
+  let read;
+  try {
+    attestation = from ? { result: 'not-checked', reason: 'offline source (--from)' } : await attest({ file: tarball, repo, tag: tagName, token });
+    if (attestation.result !== 'verified' && (attestation.result !== 'not-checked' || policy === 'required')) {
+      fail('attestation', `the attestation of ${names.tarball} is ${attestation.result}${attestation.reason ? `: ${attestation.reason}` : ''}; the download was deleted.`);
+    }
+    read = await readArtifact(tarball, tarSha, manifest, manifestBuf);
+  } catch (e) {
+    discard();
+    throw e;
+  }
+  const receipt = {
+    schema: RECEIPT_SCHEMA, repo, name, version, tag: tagName, commit, platform: platform ?? null, arch: arch ?? null,
+    source: from ? 'folder' : 'github',
+    assets: {
+      tarball: { name: names.tarball, size: read.size, sha256: tarSha },
+      manifest: { name: names.manifest, size: manifestBuf.length, sha256: manifestSha },
+      sums: { name: pick.sums.name, size: sumsBuf.length, sha256: sha256(sumsBuf) },
+    },
+    onMain: from ? 'not-checked-offline' : 'verified',
+    attestation: { policy, ...attestation },
+  };
+  return { dir, tarball, manifest, manifestBytes: manifestBuf, entries: read.entries, receipt };
 }

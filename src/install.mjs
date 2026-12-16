@@ -13,7 +13,7 @@
 // not made by this installer and is never used or removed.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, linkDestination, sha256File, writeEntries } from './verify/artifact.mjs';
+import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, linkDestination, sha256File, writeEntries } from './verify/release-artifact.mjs';
 import { fetchRelease } from './verify/fetch.mjs';
 import { acquireLock, pidAlive } from './lock.mjs';
 import { pathKey, readOwnedJson, writeAtomic } from './org.mjs';

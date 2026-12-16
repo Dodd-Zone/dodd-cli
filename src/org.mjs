@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { acquireLock } from './lock.mjs';
-import { CORE_NAME, RECEIPT_FILE } from './verify/artifact.mjs';
+import { CORE_NAME, RECEIPT_FILE } from './verify/release-artifact.mjs';
 
 /** Owner decision Q4: the org folder `setup` uses when `--org` is not given. */
 export const DEFAULT_ORG_NAME = 'dodd';

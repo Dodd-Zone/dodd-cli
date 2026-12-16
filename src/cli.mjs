@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
-import { CORE_REPO, PLATFORMS } from './verify/artifact.mjs';
+import { CORE_REPO, PLATFORMS } from './verify/release-artifact.mjs';
 import { FetchError } from './verify/fetch.mjs';
 import { InstallError, installCore } from './install.mjs';
 import { LockError } from './lock.mjs';
