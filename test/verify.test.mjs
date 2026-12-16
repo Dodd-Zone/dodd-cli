@@ -144,7 +144,7 @@ test('gh is found on PATH by absolute entries only, never in the current folder'
   const base = fs.mkdtempSync(path.join(process.cwd(), '.test-gh-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const name = process.platform === 'win32' ? 'gh.exe' : 'gh';
-  fs.writeFileSync(path.join(base, name), '');
+  fs.writeFileSync(path.join(base, name), '', { mode: 0o755 }); // executable: POSIX finds only those
   const key = process.platform === 'win32' ? 'Path' : 'PATH';
   const rel = path.relative(process.cwd(), base);
   assert.ok(!path.isAbsolute(rel));
