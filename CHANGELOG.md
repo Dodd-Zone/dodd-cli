@@ -13,7 +13,9 @@
 - `dodd <command>`: forwards to the core's command line for the org given with
   `--org`, the recorded org holding the current folder, or the last install. It runs
   an installed release only when its link, `state.json` and install receipt agree, and
-  a git checkout only when named with `--org`.
+  a git checkout only when named with `--org`. The forwarded command gets the org's workspace
+  (`DODD_HOME` set to it, `JARVIS_HOME` removed), so a `DODD_HOME` left in the shell
+  cannot point it at another org.
 - Published from GitHub Actions with npm trusted publishing and provenance.
 
 ## 0.0.2

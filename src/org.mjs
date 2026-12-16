@@ -127,6 +127,21 @@ export function resolveOrg({ explicit = null, cwd = process.cwd(), home = os.hom
 }
 
 /**
+ * The workspace of an org: the one installs.json records for it (the core's setup writes
+ * `workspace`), else <org>/dodd; only an existing folder, else null.
+ */
+export function orgWorkspace(org, home = os.homedir()) {
+  let recorded = null;
+  try {
+    recorded = readInstalls(home).installs.find((i) => isEntry(i) && pathKey(i.org) === pathKey(org))?.workspace ?? null;
+  } catch { /* an unreadable record: use the default place */ }
+  for (const ws of [recorded, path.join(org, 'dodd')]) {
+    if (typeof ws === 'string' && path.isAbsolute(ws) && fs.statSync(ws, { throwIfNoEntry: false })?.isDirectory()) return path.resolve(ws);
+  }
+  return null;
+}
+
+/**
  * Check the core of an org before running it. An artifact install (`dodd-core` is a
  * link) must point at versions/dodd-core@<v> of this org, state.json must name <v> as
  * current, and the folder must hold its install receipt for <v>. A real folder (a git

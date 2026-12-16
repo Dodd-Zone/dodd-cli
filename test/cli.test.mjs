@@ -13,8 +13,8 @@ import { FAKE_DODD_MJS, coreFiles, makeRelease, tmpDir } from './helpers/release
 
 const BIN = fileURLToPath(new URL('../bin/dodd.js', import.meta.url));
 
-function dodd(args, { home, cwd, out, exit } = {}) {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, FAKE_CORE_OUT: out ?? '', FAKE_CORE_EXIT: exit ?? '' };
+function dodd(args, { home, cwd, out, exit, env: extra = {} } = {}) {
+  const env = { ...process.env, HOME: home, USERPROFILE: home, FAKE_CORE_OUT: out ?? '', FAKE_CORE_EXIT: exit ?? '', ...extra };
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
   const r = spawnSync(process.execPath, [BIN, ...args], { cwd: cwd ?? home, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
@@ -170,6 +170,41 @@ test('the cwd is matched on real paths: a link inside org A into org B runs org 
   fs.symlinkSync(path.join(b, 'dodd'), alias, process.platform === 'win32' ? 'junction' : 'dir');
   assert.deepEqual(resolveOrg({ cwd: alias, home }), { org: b, source: 'cwd' });
   assert.deepEqual(resolveOrg({ cwd: path.join(a, 'dodd'), home }), { org: a, source: 'cwd' });
+});
+
+test('a forwarded command gets the org\'s workspace, whatever DODD_HOME says', (t) => {
+  const base = tmpDir('home');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const out = path.join(base, 'calls.jsonl');
+  const other = path.join(base, 'other-ws');
+  fs.mkdirSync(other);
+  const env = { DODD_HOME: other, JARVIS_HOME: other };
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const org = path.join(base, 'org');
+  assert.equal(dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home }).code, 0);
+  // No workspace yet: neither variable reaches the core, which looks next to itself.
+  assert.equal(dodd(['--org', org, 'doctor'], { home, out, env }).code, 0);
+  fs.mkdirSync(path.join(org, 'dodd'));
+  for (const args of [['--org', org, 'doctor'], ['doctor'], ['rollback', '--yes']]) assert.equal(dodd(args, { home, out, env }).code, 0, args.join(' '));
+  assert.equal(dodd(['start'], { home, out, env, cwd: path.join(org, 'dodd') }).code, 0);
+  // A workspace the core's setup recorded elsewhere wins over <org>/dodd.
+  const ws = path.join(base, 'ws-elsewhere');
+  fs.mkdirSync(ws);
+  const file = path.join(home, '.dodd', 'installs.json');
+  const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+  rec.installs.find((i) => i.org === org).workspace = ws;
+  fs.writeFileSync(file, JSON.stringify(rec));
+  assert.equal(dodd(['update', '--check'], { home, out, env }).code, 0);
+  assert.deepEqual(calls(out).map((c) => [c.argv, c.home, c.jarvis]), [
+    [['doctor'], null, null],
+    [['doctor'], path.join(org, 'dodd'), null],
+    [['doctor'], path.join(org, 'dodd'), null],
+    [['rollback', '--yes'], path.join(org, 'dodd'), null],
+    [['start'], path.join(org, 'dodd'), null],
+    [['update', '--check'], ws, null],
+  ]);
 });
 
 test('a failed first setup does not block the next one in the default folder', (t) => {

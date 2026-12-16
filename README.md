@@ -53,7 +53,7 @@ instead of the latest), `--from <folder>` (offline: a folder holding the tarball
 ## Every other command
 
 `dodd <command>` runs the core's command line, `<org>/dodd-core/ops/scripts/dodd.mjs`,
-for example `dodd start`, `dodd open`, `dodd stop`, `dodd update`, `dodd doctor`. The
+for example `dodd start`, `dodd open`, `dodd update`, `dodd rollback`, `dodd doctor`. The
 org is the one given with `--org`, else the org recorded in `~/.dodd/installs.json`
 that holds the folder you are in, else the last one `setup` recorded. A `dodd-core`
 folder that merely sits above you (in a cloned repository, or one someone created at
