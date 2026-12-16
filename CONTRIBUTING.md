@@ -23,4 +23,14 @@ For this package:
 1. Merge `stage` into `main` with the version in `package.json` and the changelog set.
 2. Tag `main` as `v<version>` and publish a GitHub release for it.
 3. The `publish` workflow tests the tag and runs `npm publish --provenance` through
-   npm trusted publishing. No npm token exists or is needed.
+   npm trusted publishing, after the `npm` environment's approval. No npm token exists
+   or is needed. npmjs is published only this way, from the tag push or the release.
+4. The same run then mirrors the version to GitHub Packages (`npm.pkg.github.com`) with
+   the workflow token. That copy carries no npm provenance. An older version than the
+   one GitHub Packages calls `latest` goes under the `backfill` dist-tag instead.
+
+To put an existing release on GitHub Packages afterwards (a backfill), run
+**Actions › publish › Run workflow** with "Use workflow from" left on `main` and the tag,
+e.g. `v0.1.0`. The run checks that the tag equals that commit's `package.json` version
+and is on `main`, and refuses a version npmjs does not have yet: a dispatch never
+publishes to npmjs.
