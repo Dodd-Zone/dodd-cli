@@ -1,0 +1,67 @@
+name: install-smoke
+
+# The install a user runs, as published: `npx @dodd-zone/dodd@latest setup --yes`, then
+# `dodd doctor`, on Linux, macOS and Windows runners. It installs the latest core release
+# from GitHub into a temporary home folder and publishes nothing.
+#
+# - HOME and USERPROFILE point at an empty folder under RUNNER_TEMP, so ~/dodd and
+#   ~/.dodd/installs.json are new; DODD_HOME, JARVIS_HOME and DODD_CORE are unset.
+# - DODD_NO_BROWSER=1: the core's setup starts no dashboard and opens no browser.
+# - --packs none and no --sync: no packs and no harness config are touched.
+# - GH_TOKEN (the workflow token, read-only) avoids the API's unauthenticated rate limit
+#   on shared runners and lets `gh attestation verify` run; the receipt shows its result.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1' # Mondays, 06:17 UTC
+
+concurrency:
+  group: install-smoke
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  smoke:
+    name: smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      DODD_NO_BROWSER: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: A fresh home folder
+        run: |
+          # Forward slashes on Windows too (cygpath is Git Bash's; elsewhere the path is POSIX).
+          home=$(cygpath -m "$RUNNER_TEMP/home" 2>/dev/null || echo "$RUNNER_TEMP/home")
+          mkdir -p "$home"
+          echo "SMOKE_HOME=$home" >> "$GITHUB_ENV"
+      - name: npx @dodd-zone/dodd@latest setup --yes
+        run: |
+          unset DODD_HOME JARVIS_HOME DODD_CORE
+          export HOME="$SMOKE_HOME" USERPROFILE="$SMOKE_HOME"
+          npx --yes @dodd-zone/dodd@latest --version
+          npx --yes @dodd-zone/dodd@latest setup --yes --packs none --no-start
+      - name: What was installed and verified
+        run: |
+          receipt=$(ls "$SMOKE_HOME"/dodd/versions/dodd-core@*/.dodd-release-receipt.json)
+          node -e "const r=require(process.argv[1]); console.log(JSON.stringify({version:r.version, platform:r.platform, arch:r.arch, onMain:r.onMain, attestation:r.attestation}, null, 2))" "$receipt"
+          cat "$SMOKE_HOME/.dodd/installs.json"
+      - name: dodd doctor
+        run: |
+          unset DODD_HOME JARVIS_HOME DODD_CORE
+          export HOME="$SMOKE_HOME" USERPROFILE="$SMOKE_HOME"
+          npx --yes @dodd-zone/dodd@latest doctor

@@ -34,9 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Dodd-Zone/dodd
-          # Pinned: the commit src/verify/ and src/locks.mjs were copied from (stage, #34 merged).
+          # Pinned: the commit src/verify/ and src/locks.mjs were copied from (tag v0.61.0).
           # Move it only together with a fresh copy.
-          ref: bb4d7eedeb6e47c4d36798b117742f07bb76230a
+          ref: 0c1788c8e84066e9830a8fa7c5868929c1802280
           path: .core
           persist-credentials: false
           sparse-checkout: |

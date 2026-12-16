@@ -15,7 +15,11 @@ For this package:
   DODD_CORE_DIR=../dodd npm test
   ```
 
-- `src/verify/` is the core's code. Change it in the core first, then copy it here.
+- `src/verify/` is the core's code. Change it in the core first, then copy it here,
+  and move the core commit CI checks out (`ci.yml`) to the one you copied from.
+- `install-smoke.yml` installs the published package for real (weekly, or **Actions ›
+  install-smoke › Run workflow**) on Linux, macOS and Windows; it changes nothing outside
+  the runner.
 - Add a line to `CHANGELOG.md` under "Unreleased".
 
 ## Releasing (maintainers)
