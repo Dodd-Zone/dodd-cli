@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Also published to GitHub Packages (`npm.pkg.github.com`) by `publish.yml`, after npmjs;
+  `workflow_dispatch` with a tag publishes a release tag that is on `main` (a backfill).
+  The README has status badges, a quick start and folds for the details.
+
 ## 0.1.0
 
 - `dodd setup`: installs the Dodd core release for this platform into an org folder
