@@ -272,7 +272,7 @@ test('dodd --org X setup is setup; --org twice is refused', (t) => {
 });
 
 test('setup checks the target journal under the install lock before reuse or a fresh install', (t) => {
-  const home = tmpDir('admission');
+  const home = fs.realpathSync.native(tmpDir('admission'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const org = path.join(home, 'test org');
   const ws = path.join(org, 'team space');
