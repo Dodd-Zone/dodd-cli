@@ -18,7 +18,7 @@ const byPath = (a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)
 /** A core entry point that records how it was called (FAKE_CORE_OUT) and exits with FAKE_CORE_EXIT. */
 export const FAKE_DODD_MJS = `import fs from 'node:fs';
 const out = process.env.FAKE_CORE_OUT;
-if (out) fs.appendFileSync(out, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), by: process.env.DODD_SETUP_INSTALLED_BY ?? null }) + '\\n');
+if (out) fs.appendFileSync(out, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), by: process.env.DODD_SETUP_INSTALLED_BY ?? null, home: process.env.DODD_HOME ?? null, jarvis: process.env.JARVIS_HOME ?? null, core: process.env.DODD_CORE ?? null }) + '\\n');
 process.exitCode = Number(process.env.FAKE_CORE_EXIT ?? 0);
 `;
 

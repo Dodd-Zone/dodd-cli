@@ -126,6 +126,35 @@ export function resolveOrg({ explicit = null, cwd = process.cwd(), home = os.hom
   return null;
 }
 
+/** A workspace folder: it has the config file the core looks for (dodd.config.yaml, or the old jarvis.config.yaml). */
+export const isWorkspace = (dir) => ['dodd.config.yaml', 'jarvis.config.yaml'].some((f) => fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.isFile());
+
+/**
+ * The workspace a command forwarded to an org's core works on, as the core would pick
+ * it inside that org, or null:
+ *   1. the current folder, when it is a workspace inside the org (the staging workspace
+ *      <org>/dev/dodd, or a second one such as <org>/team);
+ *   2. the workspace installs.json records for the org (the core's setup writes it), when
+ *      it is a workspace directly inside the org;
+ *   3. <org>/dodd, when it is a workspace.
+ * Folders are compared on real paths.
+ */
+export function orgWorkspace(org, { home = os.homedir(), cwd = process.cwd() } = {}) {
+  const orgKey = realKey(org);
+  const inside = (p) => {
+    const k = realKey(p);
+    return k !== orgKey && k.startsWith(orgKey.endsWith(path.sep) ? orgKey : orgKey + path.sep);
+  };
+  if (cwd && isWorkspace(cwd) && inside(cwd)) return path.resolve(cwd);
+  let recorded = null;
+  try {
+    recorded = readInstalls(home).installs.find((i) => isEntry(i) && realKey(i.org) === orgKey)?.workspace ?? null;
+  } catch { /* an unreadable record: use the default place */ }
+  if (typeof recorded === 'string' && path.isAbsolute(recorded) && isWorkspace(recorded) && realKey(path.dirname(recorded)) === orgKey) return path.resolve(recorded);
+  const def = path.join(org, 'dodd');
+  return isWorkspace(def) ? def : null;
+}
+
 /**
  * Check the core of an org before running it. An artifact install (`dodd-core` is a
  * link) must point at versions/dodd-core@<v> of this org, state.json must name <v> as

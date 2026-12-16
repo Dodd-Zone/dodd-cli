@@ -10,7 +10,7 @@ import { CORE_REPO, PLATFORMS } from './verify/release-artifact.mjs';
 import { FetchError } from './verify/fetch.mjs';
 import { InstallError, installCore } from './install.mjs';
 import { LockError } from './lock.mjs';
-import { OrgError, checkCore, classifyOrg, defaultOrg, readOwnedJson, recordInstall, resolveOrg } from './org.mjs';
+import { OrgError, checkCore, classifyOrg, defaultOrg, orgWorkspace, readOwnedJson, recordInstall, resolveOrg } from './org.mjs';
 
 export const MIN_NODE = 24;
 /** Exit code when the core is installed but has no `setup` action yet (core PR 8). */
@@ -23,9 +23,11 @@ const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zon
       Install the Dodd core release for this machine into the org folder
       (default ~/dodd), verify it, then run the core's own setup.
   dodd <command> [args]   [--org <folder>]
-      Run a core command (start, open, stop, update, doctor, ...) through
+      Run a core command (start, open, update, rollback, doctor, ...) through
       <org>/dodd-core/ops/scripts/dodd.mjs. The org is --org, else the
-      recorded org you are in, else the last one setup recorded.
+      recorded org you are in, else the last one setup recorded. The command
+      runs on that org's core and workspace (the folder you are in when it is
+      one of the org's workspaces): --org wins over DODD_HOME and DODD_CORE.
   dodd --version | --help
 `;
 
@@ -154,12 +156,29 @@ export async function setup(argv, io, orgFromMain = null) {
   });
 }
 
+/**
+ * The environment of a forwarded command. The core prefers DODD_HOME (and the old
+ * JARVIS_HOME) to its own workspace lookup and DODD_CORE to its own folder, so values
+ * left in the shell (start.bat and the core's own child processes set them) would point
+ * the command at another org. They are removed (on Windows in any letter case) and set
+ * to this org's: DODD_CORE to <org>/dodd-core, DODD_HOME to the workspace when there is
+ * one (none: the core looks next to its core). A --ws typed by hand still wins in the core.
+ */
+export function forwardEnv(base, org, ws, platform = process.platform) {
+  const drop = new Set(['DODD_HOME', 'JARVIS_HOME', 'DODD_CORE']);
+  const env = {};
+  for (const [k, v] of Object.entries(base)) if (!drop.has(platform === 'win32' ? k.toUpperCase() : k)) env[k] = v;
+  env.DODD_CORE = path.join(org, 'dodd-core');
+  if (ws) env.DODD_HOME = ws;
+  return env;
+}
+
 export async function forward(argv, io) {
   const { org: explicit, rest } = takeOrg(argv);
   const found = resolveOrg({ explicit, cwd: io.cwd, home: io.home });
   if (!found) throw new CliError('No Dodd org is recorded in ~/.dodd/installs.json. Run `dodd setup` first, or pass --org <folder>.');
   const entry = checkCore(found.org, { explicit: found.source === '--org' });
-  return runNode(entry, rest, { cwd: io.cwd });
+  return runNode(entry, rest, { cwd: io.cwd, env: forwardEnv(process.env, found.org, orgWorkspace(found.org, { home: io.home, cwd: io.cwd })) });
 }
 
 /** Run the CLI; resolves to an exit code. `io` lets tests replace the console and the home folder. */
