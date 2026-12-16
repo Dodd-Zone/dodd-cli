@@ -138,12 +138,14 @@ test('gh: only a missing, too old or signed-out gh is not-checked; anything gh d
 });
 
 test('gh is found on PATH by absolute entries only, never in the current folder', (t) => {
-  const base = tmpDir('gh');
+  // Under the cwd, so that a relative PATH entry can reach it (a temp folder may be on another drive).
+  const base = fs.mkdtempSync(path.join(process.cwd(), '.test-gh-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const name = process.platform === 'win32' ? 'gh.exe' : 'gh';
   fs.writeFileSync(path.join(base, name), '');
   const key = process.platform === 'win32' ? 'Path' : 'PATH';
-  const rel = path.relative(process.cwd(), base) || '.';
+  const rel = path.relative(process.cwd(), base);
+  assert.ok(!path.isAbsolute(rel));
   assert.equal(findGh({ env: { [key]: ['', '.', rel].join(path.delimiter) } }), null);
   assert.equal(findGh({ env: { [key]: [rel, base].join(path.delimiter) } }), path.join(base, name));
   assert.equal(findGh({ platform: 'win32', env: { PATH: '.;gh-dir' } }), null);
