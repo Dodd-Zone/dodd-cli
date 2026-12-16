@@ -66,3 +66,24 @@ test('installs.json is not written while another run holds its lock', (t) => {
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).installs.length, 2);
   assert.equal(fs.existsSync(`${file}.lock`), false);
 });
+
+test('lock files written by the core (pid and nonce, or JSON) are read; installs.json treats a 35-minute-old lock as stale', (t) => {
+  const base = tmpDir('lock');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const file = path.join(base, 'x.lock');
+  for (const text of [`${DEAD} 3f9a\n`, JSON.stringify({ pid: Number(DEAD), nonce: 'n' })]) {
+    fs.writeFileSync(file, text);
+    acquireLock(file, 'x')();
+  }
+  fs.writeFileSync(file, `${process.pid} 3f9a\n`);
+  assert.throws(() => acquireLock(file, 'x'), (e) => e.code === 'busy');
+  fs.rmSync(file);
+  const home = path.join(base, 'home');
+  const installs = installsFile(home);
+  fs.mkdirSync(path.dirname(installs), { recursive: true });
+  fs.writeFileSync(`${installs}.lock`, `${process.pid}\n`); // a live pid, but old
+  const old = new Date(Date.now() - 40 * 60 * 1000);
+  fs.utimesSync(`${installs}.lock`, old, old);
+  recordInstall(home, { org: path.join(home, 'a'), version: '1.0.0', kind: 'artifact' });
+  assert.equal(fs.existsSync(`${installs}.lock`), false);
+});

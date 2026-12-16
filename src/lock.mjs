@@ -30,12 +30,35 @@ export function pidAlive(pid) {
 const TRANSIENT = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 + Math.floor(Math.random() * 20));
 
-/** The pid in a lock file: null when there is no file, 0 when it cannot be read yet. */
+/**
+ * The pid in a lock file: null when there is no file, 0 when it cannot be read (yet).
+ * It reads `<pid>`, `<pid> <nonce>` or JSON with a `pid`, so a lock the core's
+ * `dodd setup` wrote on the same file is understood too.
+ */
 const readPid = (file) => {
+  let text;
   try {
-    return Number(fs.readFileSync(file, 'utf8').trim());
+    text = fs.readFileSync(file, 'utf8').trim();
   } catch (e) {
     return e.code === 'ENOENT' ? null : 0;
+  }
+  if (text.startsWith('{')) {
+    try {
+      const pid = JSON.parse(text)?.pid;
+      return Number.isInteger(pid) && pid > 0 ? pid : 0;
+    } catch {
+      return 0;
+    }
+  }
+  const m = /^(\d+)(?:\s|$)/.exec(text);
+  return m ? Number(m[1]) : 0;
+};
+
+const ageMs = (file) => {
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs;
+  } catch {
+    return 0;
   }
 };
 
@@ -54,8 +77,12 @@ function create(file) {
   }
 }
 
-/** Take `file` as a lock; returns the function that releases it. Throws LockError when held. */
-export function acquireLock(file, what) {
+/**
+ * Take `file` as a lock; returns the function that releases it. Throws LockError when
+ * held. `staleMs`: a lock older than this is stale even when its pid runs (a reused pid);
+ * only for locks held for moments, like installs.json's.
+ */
+export function acquireLock(file, what, { staleMs = 0 } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const breaker = `${file}.break`;
   const busy = (pid) => new LockError(`${what} is in use by another dodd run (process ${pid || 'unknown'}); wait for it, or delete ${file} if none runs.`);
@@ -66,7 +93,8 @@ export function acquireLock(file, what) {
       pause(); // released or being written meanwhile: look again
       continue;
     }
-    if (pidAlive(pid)) throw busy(pid);
+    const stale = (p) => !pidAlive(p) || (staleMs > 0 && ageMs(file) > staleMs);
+    if (!stale(pid)) throw busy(pid);
     // A dead owner: break the lock, one process at a time.
     if (!create(breaker)) {
       const b = readPid(breaker);
@@ -76,7 +104,7 @@ export function acquireLock(file, what) {
     }
     try {
       const again = readPid(file);
-      if (again !== null && again !== 0 && !pidAlive(again)) fs.rmSync(file, { force: true });
+      if (again !== null && again !== 0 && stale(again)) fs.rmSync(file, { force: true });
     } finally {
       fs.rmSync(breaker, { force: true });
     }

@@ -12,6 +12,7 @@ import { CORE_NAME, RECEIPT_FILE } from './verify/artifact.mjs';
 /** Owner decision Q4: the org folder `setup` uses when `--org` is not given. */
 export const DEFAULT_ORG_NAME = 'dodd';
 export const INSTALLS_SCHEMA = 'dodd.installs/1';
+export const INSTALLS_LOCK_STALE_MS = 35 * 60 * 1000;
 export const CORE_ENTRY = [CORE_NAME, 'ops', 'scripts', 'dodd.mjs'];
 
 export const defaultOrg = (home = os.homedir()) => path.join(home, DEFAULT_ORG_NAME);
@@ -80,7 +81,8 @@ const isEntry = (i) => !!i && typeof i === 'object' && !Array.isArray(i) && type
 /** Record an org (it becomes the default), under `${file}.lock` (the core's setup takes the same lock), written atomically. */
 export function recordInstall(home, { org, version, kind }, now = new Date()) {
   const file = installsFile(home);
-  const release = acquireLock(`${file}.lock`, '~/.dodd/installs.json');
+  // Held for moments, so a lock older than the core's rule (35 minutes) is stale.
+  const release = acquireLock(`${file}.lock`, '~/.dodd/installs.json', { staleMs: INSTALLS_LOCK_STALE_MS });
   try {
     const rec = readInstalls(home);
     // Entries the core's setup wrote keep their other fields (workspace, ...); entries that
