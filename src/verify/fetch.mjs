@@ -489,6 +489,123 @@ const samePath = (a, b) => {
   return process.platform === 'win32' || process.platform === 'darwin' ? x.toLowerCase() === y.toLowerCase() : x === y;
 };
 
+// ------------------------------------------------------------------ listReleases
+
+const versionOrder = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split(/[.-]/).slice(0, 3).map(Number));
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+};
+
+/**
+ * The releases of a repo that carry this platform's artifact, newest first, for an update check
+ * (docs/shipping.md, "Upgrading"): [{ version, commit }] and `rejected` [{ version, reason }].
+ * Online: one Releases API page (published, not prereleases, a v<X.Y.Z> tag, the tarball, its
+ * manifest and SHA256SUMS uploaded), then, newest first, the tag of each release above `current`
+ * is checked to be on main (compare API) until one passes (at most `checkOnMain`); the releases
+ * below the first one that passes are not offered (`want`: check only that version). Offline (`from`): the tarballs in that folder
+ * with their manifest asset, whose commit is read from it (fetchRelease checks everything later).
+ * Takes the same repo, name, platform, arch, api, web, fetch and token options as fetchRelease.
+ */
+export async function listReleases(opts) {
+  const { repo, name, current = null, want = null, from = null, api = GITHUB_API, web = GITHUB_WEB, checkOnMain = 3 } = opts;
+  const [platform, arch] = 'platform' in opts ? [opts.platform, opts.arch] : [process.platform, process.arch];
+  if (!REPO.test(repo ?? '') || repo.split('/')[0].toLowerCase() !== TRUSTED_OWNER.toLowerCase()) fail('untrusted', `${repo} is not a ${TRUSTED_OWNER} repository.`);
+  const names = (version) => assetNames({ name, version, platform, arch });
+  const above = (v) => !current || versionOrder(v, current) > 0;
+  const releases = [];
+  const rejected = [];
+  if (from) {
+    if (!fs.statSync(from, { throwIfNoEntry: false })?.isDirectory()) fail('usage', `--from ${from} is not a folder.`);
+    const files = fs.readdirSync(from);
+    const tail = platform ? `-${platform}-${arch}.tar.gz` : '.tar.gz';
+    for (const version of files.filter((f) => f.startsWith(`${name}-`) && f.endsWith(tail))
+      .map((f) => f.slice(name.length + 1, -tail.length)).filter((v) => /^\d+\.\d+\.\d+$/.test(v))) {
+      let commit = null;
+      try {
+        const m = JSON.parse(fs.readFileSync(path.join(from, names(version).manifest), 'utf8'));
+        if (m.version === version && SHA1.test(m.commit ?? '')) commit = m.commit;
+      } catch { /* no manifest asset: fetchRelease refuses it */ }
+      if (commit) releases.push({ version, commit });
+      else rejected.push({ version, reason: `${names(version).manifest} is missing or not this release's manifest` });
+    }
+    releases.sort((a, b) => versionOrder(b.version, a.version));
+    return { releases, rejected, source: 'folder' };
+  }
+  const token = 'token' in opts ? opts.token : resolveToken();
+  const ctx = { api: new URL(api), web: new URL(web), token, idleMs: opts.idleMs ?? 60_000, deadlineMs: 5 * 60_000, deadline: Date.now() + 5 * 60_000, fetch: opts.fetch ?? globalThis.fetch };
+  const list = await apiJson(ctx, `/repos/${repo}/releases?per_page=100`, `the releases of ${repo}`);
+  const candidates = [];
+  for (const rel of Array.isArray(list) ? list : []) {
+    if (!rel || rel.draft || rel.prerelease || !/^v\d+\.\d+\.\d+$/.test(rel.tag_name ?? '')) continue;
+    const version = rel.tag_name.slice(1);
+    const n = names(version);
+    try {
+      const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      const get = (x, max) => pickAsset(ctx, repo, rel.tag_name, assets, x, max);
+      if (!get(n.tarball, FETCH_LIMITS.tarballBytes)) continue; // no artifact for this platform: not a release for it
+      if (!get(n.manifest, FETCH_LIMITS.manifestBytes) || !n.sums.some((s) => get(s, FETCH_LIMITS.sumsBytes))) throw new FetchError('no-asset', `release ${rel.tag_name} lacks its manifest or ${SUMS_ASSET}`);
+      candidates.push(version);
+    } catch (e) {
+      if (!(e instanceof FetchError)) throw e;
+      rejected.push({ version, reason: e.message });
+    }
+  }
+  candidates.sort((a, b) => versionOrder(b, a));
+  let checked = 0;
+  for (const version of want ? candidates.filter((v) => v === want) : candidates) {
+    if (!above(version)) break;
+    if (checked++ >= checkOnMain) break;
+    try {
+      releases.push({ version, commit: await tagCommitOnMain(ctx, repo, `v${version}`) });
+      break;
+    } catch (e) {
+      if (e.code !== 'off-main' && e.code !== 'not-found') throw e;
+      rejected.push({ version, reason: e.message });
+    }
+  }
+  // Releases at or below `current` are listed (no commit: nothing installs them from a check).
+  for (const version of candidates.filter((v) => !above(v))) releases.push({ version, commit: null });
+  return { releases, rejected, source: 'github' };
+}
+
+/**
+ * A release already in the cache, read again without the network (a rollback to a release folder
+ * GC removed): the receipt's presence proves nothing, so the tarball, the manifest asset and
+ * SHA256SUMS are hashed again and must equal the receipt's digests, the SHA256SUMS lines must name
+ * the same digests, and `expect.sha256` (the tarball digest the update recorded) must match when
+ * given; then the tarball is read as fetchRelease reads it. Returns what fetchRelease returns.
+ */
+export async function verifyCached({ cacheDir, name, version, platform = process.platform, arch = process.arch, expect = {} }) {
+  const names = assetNames({ name, version, platform, arch });
+  const dir = path.join(cacheDir, names.tarball.replace(/\.tar\.gz$/, ''));
+  let receipt;
+  try {
+    receipt = JSON.parse(fs.readFileSync(path.join(dir, RECEIPT_NAME), 'utf8'));
+  } catch {
+    fail('not-found', `${names.tarball} is not in the cache (${dir}).`);
+  }
+  const a = receipt?.assets;
+  if (receipt?.schema !== RECEIPT_SCHEMA || receipt.name !== name || receipt.version !== version || a?.tarball?.name !== names.tarball || a?.manifest?.name !== names.manifest) {
+    fail('manifest', `the cache receipt in ${dir} is not for ${names.tarball}.`);
+  }
+  if (expect.sha256 && a.tarball.sha256 !== expect.sha256) fail('digest', `the cached ${names.tarball} is not the build the update installed (${short(a.tarball.sha256)}…, expected ${short(expect.sha256)}…).`);
+  const hashed = (file, want, what) => {
+    const got = fs.existsSync(file) ? sha256File(file) : null;
+    if (got !== want) fail('digest', `the cached ${what} ${got ? `hashes to ${short(got)}…, not` : 'is missing; its receipt names'} ${short(want)}…: the cache was changed; it is not used.`);
+  };
+  hashed(path.join(dir, SUMS_ASSET), a.sums.sha256, SUMS_ASSET);
+  const sums = parseSums(fs.readFileSync(path.join(dir, SUMS_ASSET), 'utf8'));
+  if (sums.get(names.tarball) !== a.tarball.sha256 || sums.get(names.manifest) !== a.manifest.sha256) fail('sums', `the cached ${SUMS_ASSET} does not name the receipt's digests.`);
+  const tarball = path.join(dir, names.tarball);
+  hashed(tarball, a.tarball.sha256, names.tarball);
+  const manifestFile = path.join(dir, names.manifest);
+  hashed(manifestFile, a.manifest.sha256, names.manifest);
+  const manifestBuf = fs.readFileSync(manifestFile);
+  const manifest = checkManifest(manifestBuf, { asset: names.manifest, repo: receipt.repo, name, version, commit: receipt.commit, platform, arch, tarball: names.tarball });
+  const read = await readArtifact(tarball, a.tarball.sha256, manifest, manifestBuf);
+  return { dir, tarball, manifest, manifestBytes: manifestBuf, entries: read.entries, receipt };
+}
+
 // ------------------------------------------------------------------ fetchRelease
 
 /**

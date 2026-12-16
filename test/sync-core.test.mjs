@@ -1,5 +1,5 @@
 // Keeps the copies of core code in step with the core (Dodd-Zone/dodd), pinned at
-// stage bb4d7ee (CI checks out exactly that commit):
+// tag v0.61.0 (0c1788c; CI checks out exactly that commit):
 //   - src/verify/fetch.mjs is ops/scripts/lib/release-fetch.mjs with one line changed:
 //     its locks import points at the CLI's own copy;
 //   - src/locks.mjs is packages/core-lib/src/locks.mjs, byte for byte;
