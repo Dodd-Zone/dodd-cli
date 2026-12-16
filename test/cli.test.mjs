@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { EXIT_NO_CORE_SETUP, parseSetup, takeOrg } from '../src/cli.mjs';
+import { EXIT_NO_CORE_SETUP, forwardEnv, parseSetup, takeOrg } from '../src/cli.mjs';
 import { classifyOrg, readInstalls, recordInstall, resolveOrg } from '../src/org.mjs';
 import { FAKE_DODD_MJS, coreFiles, makeRelease, tmpDir } from './helpers/release.mjs';
 
@@ -172,39 +172,65 @@ test('the cwd is matched on real paths: a link inside org A into org B runs org 
   assert.deepEqual(resolveOrg({ cwd: path.join(a, 'dodd'), home }), { org: a, source: 'cwd' });
 });
 
-test('a forwarded command gets the org\'s workspace, whatever DODD_HOME says', (t) => {
+const mkWs = (dir) => {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'dodd.config.yaml'), 'schema: 1\n');
+  return dir;
+};
+
+test('a forwarded command gets the org\'s workspace and core, whatever the shell says', (t) => {
   const base = tmpDir('home');
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const home = path.join(base, 'home');
   fs.mkdirSync(home);
   const out = path.join(base, 'calls.jsonl');
-  const other = path.join(base, 'other-ws');
-  fs.mkdirSync(other);
-  const env = { DODD_HOME: other, JARVIS_HOME: other };
+  const other = mkWs(path.join(base, 'other-ws'));
+  const env = { DODD_HOME: other, JARVIS_HOME: other, DODD_CORE: path.join(base, 'other-core') };
   const rel = makeRelease(path.join(base, 'downloads'));
-  const org = path.join(base, 'org');
-  assert.equal(dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home }).code, 0);
-  // No workspace yet: neither variable reaches the core, which looks next to itself.
-  assert.equal(dodd(['--org', org, 'doctor'], { home, out, env }).code, 0);
-  fs.mkdirSync(path.join(org, 'dodd'));
-  for (const args of [['--org', org, 'doctor'], ['doctor'], ['rollback', '--yes']]) assert.equal(dodd(args, { home, out, env }).code, 0, args.join(' '));
-  assert.equal(dodd(['start'], { home, out, env, cwd: path.join(org, 'dodd') }).code, 0);
-  // A workspace the core's setup recorded elsewhere wins over <org>/dodd.
-  const ws = path.join(base, 'ws-elsewhere');
-  fs.mkdirSync(ws);
+  const [a, b] = ['a', 'b'].map((n) => path.join(base, n));
+  for (const org of [a, b]) assert.equal(dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home }).code, 0);
+  const run = (args, opts = {}) => {
+    assert.equal(dodd(args, { home, out, env, ...opts }).code, 0, args.join(' '));
+    const c = calls(out).at(-1);
+    return [c.home, c.jarvis, c.core];
+  };
+  const core = (org) => path.join(org, 'dodd-core');
+  // No workspace yet: no DODD_HOME at all; DODD_CORE is the org's core.
+  assert.deepEqual(run(['--org', a, 'doctor']), [null, null, core(a)]);
+  // A folder without the config file is not a workspace.
+  fs.mkdirSync(path.join(a, 'dodd'));
+  assert.deepEqual(run(['--org', a, 'doctor']), [null, null, core(a)]);
+  const wsA = mkWs(path.join(a, 'dodd'));
+  const wsB = mkWs(path.join(b, 'dodd'));
+  for (const args of [['--org', a, 'doctor'], ['--org', a, 'rollback', '--yes']]) assert.deepEqual(run(args), [wsA, null, core(a)]);
+  assert.deepEqual(run(['doctor']), [wsB, null, core(b)], 'the recorded default (b, set up last)');
+  // The current folder wins when it is a workspace inside the org: staging, a second workspace.
+  const staging = mkWs(path.join(a, 'dev', 'dodd'));
+  fs.mkdirSync(path.join(staging, '.dodd'));
+  fs.writeFileSync(path.join(staging, '.dodd', 'staging.json'), '{}');
+  assert.deepEqual(run(['start'], { cwd: staging }), [staging, null, core(a)]);
+  const team = mkWs(path.join(a, 'team'));
+  assert.deepEqual(run(['update', '--check'], { cwd: team }), [team, null, core(a)]);
+  // --org B from inside org A's workspace goes to B.
+  assert.deepEqual(run(['--org', b, 'start'], { cwd: wsA }), [wsB, null, core(b)]);
+  // A recorded workspace inside the org wins over <org>/dodd; one outside the org is ignored.
   const file = path.join(home, '.dodd', 'installs.json');
-  const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
-  rec.installs.find((i) => i.org === org).workspace = ws;
-  fs.writeFileSync(file, JSON.stringify(rec));
-  assert.equal(dodd(['update', '--check'], { home, out, env }).code, 0);
-  assert.deepEqual(calls(out).map((c) => [c.argv, c.home, c.jarvis]), [
-    [['doctor'], null, null],
-    [['doctor'], path.join(org, 'dodd'), null],
-    [['doctor'], path.join(org, 'dodd'), null],
-    [['rollback', '--yes'], path.join(org, 'dodd'), null],
-    [['start'], path.join(org, 'dodd'), null],
-    [['update', '--check'], ws, null],
-  ]);
+  const setWs = (ws) => {
+    const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+    rec.installs.find((i) => i.org === a).workspace = ws;
+    fs.writeFileSync(file, JSON.stringify(rec));
+  };
+  const main = mkWs(path.join(a, 'main-ws'));
+  setWs(main);
+  assert.deepEqual(run(['--org', a, 'doctor']), [main, null, core(a)]);
+  setWs(other);
+  assert.deepEqual(run(['--org', a, 'doctor']), [wsA, null, core(a)]);
+});
+
+test('forwardEnv drops the shell\'s DODD_HOME, JARVIS_HOME and DODD_CORE in any case on Windows', () => {
+  const base = { dodd_home: 'x', Jarvis_Home: 'y', Dodd_Core: 'z', Path: 'p', KEEP: '1' };
+  assert.deepEqual(forwardEnv(base, path.resolve('org'), null, 'win32'), { Path: 'p', KEEP: '1', DODD_CORE: path.join(path.resolve('org'), 'dodd-core') });
+  assert.deepEqual(forwardEnv({ DODD_HOME: 'x', dodd_home: 'other var' }, '/o', '/o/dodd', 'linux'), { dodd_home: 'other var', DODD_CORE: path.join('/o', 'dodd-core'), DODD_HOME: '/o/dodd' });
 });
 
 test('a failed first setup does not block the next one in the default folder', (t) => {
