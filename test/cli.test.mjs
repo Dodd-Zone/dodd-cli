@@ -192,27 +192,31 @@ test('a forwarded command gets the org\'s workspace and core, whatever the shell
   const run = (args, opts = {}) => {
     assert.equal(dodd(args, { home, out, env, ...opts }).code, 0, args.join(' '));
     const c = calls(out).at(-1);
-    return [c.home, c.jarvis, c.core];
+    return [real(c.home), c.jarvis, real(c.core)];
   };
   const core = (org) => path.join(org, 'dodd-core');
+  // Compared as real paths: on macOS the temp folder is under /var, a link to /private/var,
+  // and the cwd a process sees is the real path.
+  const real = (p) => (p ? fs.realpathSync.native(p) : p);
+  const want = (ws, org) => [real(ws), null, real(core(org))];
   // No workspace yet: no DODD_HOME at all; DODD_CORE is the org's core.
-  assert.deepEqual(run(['--org', a, 'doctor']), [null, null, core(a)]);
+  assert.deepEqual(run(['--org', a, 'doctor']), want(null, a));
   // A folder without the config file is not a workspace.
   fs.mkdirSync(path.join(a, 'dodd'));
-  assert.deepEqual(run(['--org', a, 'doctor']), [null, null, core(a)]);
+  assert.deepEqual(run(['--org', a, 'doctor']), want(null, a));
   const wsA = mkWs(path.join(a, 'dodd'));
   const wsB = mkWs(path.join(b, 'dodd'));
-  for (const args of [['--org', a, 'doctor'], ['--org', a, 'rollback', '--yes']]) assert.deepEqual(run(args), [wsA, null, core(a)]);
-  assert.deepEqual(run(['doctor']), [wsB, null, core(b)], 'the recorded default (b, set up last)');
+  for (const args of [['--org', a, 'doctor'], ['--org', a, 'rollback', '--yes']]) assert.deepEqual(run(args), want(wsA, a));
+  assert.deepEqual(run(['doctor']), want(wsB, b), 'the recorded default (b, set up last)');
   // The current folder wins when it is a workspace inside the org: staging, a second workspace.
   const staging = mkWs(path.join(a, 'dev', 'dodd'));
   fs.mkdirSync(path.join(staging, '.dodd'));
   fs.writeFileSync(path.join(staging, '.dodd', 'staging.json'), '{}');
-  assert.deepEqual(run(['start'], { cwd: staging }), [staging, null, core(a)]);
+  assert.deepEqual(run(['start'], { cwd: staging }), want(staging, a));
   const team = mkWs(path.join(a, 'team'));
-  assert.deepEqual(run(['update', '--check'], { cwd: team }), [team, null, core(a)]);
+  assert.deepEqual(run(['update', '--check'], { cwd: team }), want(team, a));
   // --org B from inside org A's workspace goes to B.
-  assert.deepEqual(run(['--org', b, 'start'], { cwd: wsA }), [wsB, null, core(b)]);
+  assert.deepEqual(run(['--org', b, 'start'], { cwd: wsA }), want(wsB, b));
   // A recorded workspace inside the org wins over <org>/dodd; one outside the org is ignored.
   const file = path.join(home, '.dodd', 'installs.json');
   const setWs = (ws) => {
@@ -222,9 +226,9 @@ test('a forwarded command gets the org\'s workspace and core, whatever the shell
   };
   const main = mkWs(path.join(a, 'main-ws'));
   setWs(main);
-  assert.deepEqual(run(['--org', a, 'doctor']), [main, null, core(a)]);
+  assert.deepEqual(run(['--org', a, 'doctor']), want(main, a));
   setWs(other);
-  assert.deepEqual(run(['--org', a, 'doctor']), [wsA, null, core(a)]);
+  assert.deepEqual(run(['--org', a, 'doctor']), want(wsA, a));
 });
 
 test('forwardEnv drops the shell\'s DODD_HOME, JARVIS_HOME and DODD_CORE in any case on Windows', () => {
