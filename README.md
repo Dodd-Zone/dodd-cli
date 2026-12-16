@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
-  <img alt="Dōdd: @dodd-zone/dodd. Install and run Dōdd without Git or pnpm. Many agents. One plan." src=".github/assets/banner-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+  <img alt="Dōdd @dodd-zone/dodd: the installer, a verified core release set up without Git or pnpm. Install with npx @dodd-zone/dodd@latest setup." src="docs/assets/banner-light.svg" width="100%">
 </picture>
 
 <p align="center">
@@ -25,20 +25,20 @@ for your platform, verifies it, installs it side by side with earlier versions, 
 over to the core's own setup. Every other `dodd` command runs the installed core.
 
 <p align="center">
-  <img alt="Output of npx @dodd-zone/dodd@latest setup --yes on Windows: looking up the latest release, verified dodd-core-0.61.0-win32-x64.tar.gz (SHA-256 ok, on main: verified, attestation: verified), extracting 17566 files, linking dodd-core to versions/dodd-core@0.61.0, installed, handing over to the core setup." src=".github/assets/setup-terminal.svg" width="100%">
+  <img alt="Output of npx @dodd-zone/dodd@latest setup --yes on Windows: looking up the latest release, verified dodd-core-0.61.0-win32-x64.tar.gz (SHA-256 ok, on main: verified, attestation: verified), extracting 17566 files, linking dodd-core to versions/dodd-core@0.61.0, installed, handing over to the core setup." src="docs/assets/setup-terminal.svg" width="100%">
   <sub>A real run on Windows with the GitHub CLI signed in; only the user folder is shortened.</sub>
 </p>
 
 <table>
   <tr>
-    <td width="33%" valign="top">🔐 <b>Verified first</b><br><sub>Tag on <code>main</code>, SHA-256 sums, the release manifest and the build attestation are checked before anything is extracted.</sub></td>
-    <td width="33%" valign="top">📦 <b>No Git, no pnpm</b><br><sub>A prebuilt release for Windows x64, Linux x64 or macOS on Apple silicon. You need only Node.</sub></td>
-    <td width="33%" valign="top">↩️ <b>Side by side</b><br><sub>Each version gets its own folder, so <code>dodd update</code> and <code>dodd rollback</code> never touch a running copy.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/shield.svg" width="40" alt=""><br><b>Verified first</b><br><sub>Tag on <code>main</code>, SHA-256 sums, the release manifest and the build attestation are checked before anything is extracted.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/download.svg" width="40" alt=""><br><b>No Git, no pnpm</b><br><sub>A prebuilt release for Windows x64, Linux x64 or macOS on Apple silicon. You need only Node.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/undo.svg" width="40" alt=""><br><b>Side by side</b><br><sub>Each version gets its own folder, so <code>dodd update</code> and <code>dodd rollback</code> never touch a running copy.</sub></td>
   </tr>
   <tr>
-    <td valign="top">🧭 <b>One command</b><br><sub><code>dodd</code> runs the core for the right org and workspace, whatever your shell says.</sub></td>
-    <td valign="top">🛡️ <b>Hostile archives refused</b><br><sub>A strict tar reader: no links, no paths that leave the folder, no case or Unicode clashes.</sub></td>
-    <td valign="top">🪶 <b>Zero dependencies</b><br><sub>Node's built-ins only, published from GitHub Actions with npm provenance.</sub></td>
+    <td valign="top"><img src="docs/assets/icons/terminal.svg" width="40" alt=""><br><b>One command</b><br><sub><code>dodd</code> runs the core for the right org and workspace, whatever your shell says.</sub></td>
+    <td valign="top"><img src="docs/assets/icons/lock.svg" width="40" alt=""><br><b>Hostile archives refused</b><br><sub>A strict tar reader: no links, no paths that leave the folder, no case or Unicode clashes.</sub></td>
+    <td valign="top"><img src="docs/assets/icons/box.svg" width="40" alt=""><br><b>Zero dependencies</b><br><sub>Node's built-ins only, published from GitHub Actions with npm provenance.</sub></td>
   </tr>
 </table>
 
@@ -250,8 +250,9 @@ See the [contributing guide](CONTRIBUTING.md). Changes are listed in the
 
 ## License
 
-MIT. The banner and terminal images embed Space Grotesk and JetBrains Mono under the
-SIL Open Font License ([texts](.github/assets/fonts/)).
+MIT. The banner draws its text as outlines of Inter and JetBrains Mono, and the terminal
+image embeds JetBrains Mono; both fonts are under the SIL Open Font License
+([texts](docs/assets/fonts/)).
 
 ---
 

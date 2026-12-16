@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The verifier is the core's `release-fetch.mjs` at `v0.61.0` (it adds `listReleases` and
+  `verifyCached`); CI checks it against that tag.
+- `install-smoke.yml` (weekly and by hand) runs `npx @dodd-zone/dodd@latest setup --yes`
+  and `dodd doctor` on Linux, macOS and Windows runners, publishing nothing.
+- The README banner and icons come from the shared Dōdd README generator, like the
+  other Dōdd repositories; README images moved to `docs/assets/`.
+
 - Also published to GitHub Packages (`npm.pkg.github.com`) by `publish.yml`, after npmjs;
   `workflow_dispatch` with a tag backfills GitHub Packages for a release already on
   npmjs (never npmjs itself), without moving its `latest` back.
