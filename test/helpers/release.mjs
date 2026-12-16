@@ -69,13 +69,17 @@ export function makeRelease(dir, o = {}) {
 /**
  * Serve `dir` (a release made by makeRelease) like GitHub. Options: version, commit,
  * compare (the compare API status, default behind), rateLimit, digests (report asset
- * digests, default true). Returns { url, close, requests }.
+ * digests, default true), and hostile answers: wrongDigest (report a wrong digest for the
+ * tarball), wrongRange (answer a resume at the wrong offset), assetBase (another origin
+ * in the asset URLs), redirectApi (answer API calls with a redirect to that origin).
+ * Returns { url, close, requests }; each request records whether it carried a token.
  */
 export async function serveRelease(dir, o = {}) {
-  const { version = '0.61.0', commit = COMMIT, compare = 'behind', rateLimit = false, digests = true, repo = REPO } = o;
+  const { version = '0.61.0', commit = COMMIT, compare = 'behind', rateLimit = false, digests = true, repo = REPO, wrongDigest = false, wrongRange = false, assetBase = null, redirectApi = null } = o;
   const tag = `v${version}`;
   const requests = [];
   const server = http.createServer((req, res) => {
+    res.shouldKeepAlive = false;
     requests.push({ url: req.url, auth: !!req.headers.authorization });
     const json = (code, body, headers = {}) => {
       res.writeHead(code, { 'content-type': 'application/json', ...headers });
@@ -84,11 +88,16 @@ export async function serveRelease(dir, o = {}) {
     const u = new URL(req.url, 'http://x');
     const p = decodeURIComponent(u.pathname);
     if (p.startsWith('/repos/')) {
+      if (redirectApi) {
+        res.writeHead(302, { location: `${redirectApi}${req.url}` });
+        return res.end();
+      }
       if (rateLimit) return json(403, { message: 'rate limit' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1765850000' });
       if (p === `/repos/${repo}/releases/latest` || p === `/repos/${repo}/releases/tags/${tag}`) {
         const assets = fs.readdirSync(dir).map((name) => {
           const buf = fs.readFileSync(path.join(dir, name));
-          return { name, size: buf.length, state: 'uploaded', browser_download_url: `${origin}/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`, ...(digests ? { digest: `sha256:${sha(buf)}` } : {}) };
+          const digest = wrongDigest && name.endsWith('.tar.gz') ? 'e'.repeat(64) : sha(buf);
+          return { name, size: buf.length, state: 'uploaded', browser_download_url: `${assetBase ?? origin}/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`, ...(digests ? { digest: `sha256:${digest}` } : {}) };
         });
         return json(200, { tag_name: tag, draft: false, assets });
       }
@@ -104,7 +113,7 @@ export async function serveRelease(dir, o = {}) {
       const buf = fs.readFileSync(file);
       const m = /^bytes=(\d+)-$/.exec(req.headers.range ?? '');
       if (m) {
-        const start = Number(m[1]);
+        const start = wrongRange ? 0 : Number(m[1]);
         res.writeHead(206, { 'content-range': `bytes ${start}-${buf.length - 1}/${buf.length}`, 'content-length': buf.length - start });
         return res.end(buf.subarray(start));
       }
@@ -121,7 +130,9 @@ export async function serveRelease(dir, o = {}) {
     await new Promise((ok) => server.close(ok));
   }
   const origin = `http://127.0.0.1:${server.address().port}`;
-  return { url: origin, requests, close: () => new Promise((ok) => server.close(ok)) };
+  // Close every connection too: fetch() pools them, and a later server on the same port
+  // must never be answered by this one.
+  return { url: origin, requests, close: () => new Promise((ok) => { server.close(ok); server.closeAllConnections(); }) };
 }
 
 /** Options that point fetchRelease at a fixture server, with gh replaced by `attest`. */

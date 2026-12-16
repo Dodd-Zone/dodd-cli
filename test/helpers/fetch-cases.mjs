@@ -25,7 +25,8 @@ async function run(fetchRelease, opts) {
 async function online(fetchRelease, dir, base, serve = {}, extra = {}) {
   const srv = await serveRelease(dir, serve);
   try {
-    return await run(fetchRelease, { ...CORE, cacheDir: path.join(base, 'cache'), ...serverOpts(srv, extra.attest), ...extra.opts });
+    const r = await run(fetchRelease, { ...CORE, cacheDir: path.join(base, 'cache'), ...serverOpts(srv, extra.attest), ...extra.opts });
+    return extra.countTarball ? { ...r, tarballGets: srv.requests.filter((q) => q.url.endsWith('.tar.gz')).length } : r;
   } finally {
     await srv.close();
   }
@@ -40,6 +41,36 @@ export const FETCH_CASES = [
     const rel = makeRelease(path.join(base, 'rel'));
     fs.writeFileSync(path.join(rel.dir, 'SHA256SUMS'), fs.readFileSync(path.join(rel.dir, 'SHA256SUMS'), 'utf8').replace(/^[0-9a-f]{64}/, 'a'.repeat(64)));
     return online(f, rel.dir, base);
+  }],
+  ['the API digest is wrong, SHA256SUMS right', (f, base) => online(f, makeRelease(path.join(base, 'rel')).dir, base, { wrongDigest: true })],
+  ['an asset URL on another origin', (f, base) => online(f, makeRelease(path.join(base, 'rel')).dir, base, { assetBase: 'http://127.0.0.1:9' })],
+  ['a resume answered at the wrong offset starts over', (f, base) => {
+    const rel = makeRelease(path.join(base, 'rel'));
+    const stem = path.join(base, 'cache', rel.names.tarball.replace(/\.tar\.gz$/, ''));
+    fs.mkdirSync(stem, { recursive: true });
+    fs.writeFileSync(path.join(stem, `${rel.names.tarball}.part`), fs.readFileSync(path.join(rel.dir, rel.names.tarball)).subarray(0, 10));
+    return online(f, rel.dir, base, { wrongRange: true }, { countTarball: true });
+  }],
+  ['an HTTPS redirect to HTTP', async (f, base) => {
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url) => new Response(null, { status: 302, headers: { location: `http://${new URL(url).host}${new URL(url).pathname}` } });
+    try {
+      return await run(f, { ...CORE, cacheDir: path.join(base, 'cache'), api: 'https://api.invalid', web: 'https://web.invalid', token: null, attest: async () => ({ result: 'verified' }) });
+    } finally {
+      globalThis.fetch = real;
+    }
+  }],
+  ['an API redirect to another origin gets no token', async (f, base) => {
+    const rel = makeRelease(path.join(base, 'rel'));
+    const other = await serveRelease(rel.dir);
+    const api = await serveRelease(rel.dir, { redirectApi: other.url });
+    try {
+      const r = await run(f, { ...CORE, cacheDir: path.join(base, 'cache'), api: api.url, web: other.url, token: 'not-a-real-token', attest: async () => ({ result: 'verified' }), idleMs: 5000 });
+      return { ...r, tokenToApi: api.requests.every((q) => q.auth), tokenElsewhere: other.requests.some((q) => q.auth) };
+    } finally {
+      await api.close();
+      await other.close();
+    }
   }],
   ['the tag is not on main', (f, base) => online(f, makeRelease(path.join(base, 'rel')).dir, base, { compare: 'diverged' })],
   ['the tag is ahead of main', (f, base) => online(f, makeRelease(path.join(base, 'rel')).dir, base, { compare: 'ahead' })],

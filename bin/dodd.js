@@ -8,7 +8,7 @@ if (major < 24) {
 import('../src/cli.mjs').then(({ main }) => main(process.argv.slice(2))).then(
   (code) => { process.exitCode = code; },
   (e) => {
-    process.stderr.write(`dodd: unexpected error: ${e && e.stack ? e.stack : e}\n`);
+    process.stderr.write(`dodd: unexpected error: ${e && e.message ? e.message : e}${process.env.DODD_DEBUG && e && e.stack ? `\n${e.stack}` : ''}\n`);
     process.exitCode = 1;
   },
 );

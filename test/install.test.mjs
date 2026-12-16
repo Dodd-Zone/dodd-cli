@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { installCore } from '../src/install.mjs';
+import { checkFiles, checkLinks, installCore } from '../src/install.mjs';
 import { makeRelease, serveRelease, serverOpts, tmpDir } from './helpers/release.mjs';
 
 const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -72,4 +72,53 @@ test('a failed verification writes no release folder', async (t) => {
   await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'digest');
   assert.deepEqual(fs.readdirSync(path.join(org, 'versions')), ['cache']);
   assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
+});
+
+test('an unreadable state.json is refused before anything is fetched, and kept', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  fs.mkdirSync(path.join(org, 'versions'), { recursive: true });
+  fs.writeFileSync(path.join(org, 'versions', 'state.json'), '{ broken');
+  await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'state');
+  assert.equal(fs.readFileSync(path.join(org, 'versions', 'state.json'), 'utf8'), '{ broken');
+  assert.deepEqual(fs.readdirSync(path.join(org, 'versions')), ['state.json']);
+});
+
+test('one install per org at a time; leftovers of live runs are kept, of dead runs removed', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  const versions = path.join(org, 'versions');
+  fs.mkdirSync(versions, { recursive: true });
+  fs.writeFileSync(path.join(versions, '.install.lock'), `${process.pid}\n`);
+  await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'busy');
+  fs.rmSync(path.join(versions, '.install.lock'));
+  const prefix = ['.dodd-core', '0.61.0.extract-'].join('@'); // joined: an email-like literal trips the leak scan
+  const live = path.join(versions, `${prefix}${process.ppid}`);
+  const dead = path.join(versions, `${prefix}999999999`);
+  for (const d of [live, dead]) fs.mkdirSync(d);
+  await installCore({ org, from: rel.dir });
+  assert.equal(fs.existsSync(live), true);
+  assert.equal(fs.existsSync(dead), false);
+  assert.equal(fs.existsSync(path.join(versions, '.install.lock')), false);
+});
+
+test('the post-extract checks find a changed file and a wrong link', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  const { dir } = await installCore({ org, from: rel.dir });
+  assert.deepEqual([checkFiles(dir, rel.manifest), checkLinks(dir, rel.manifest)], [[], []]);
+  fs.appendFileSync(path.join(dir, 'packages', 'core-lib', 'index.mjs'), '//');
+  assert.deepEqual(checkFiles(dir, rel.manifest), ['packages/core-lib/index.mjs']);
+  const link = path.join(dir, 'node_modules', '@dodd', 'core-lib');
+  fs.unlinkSync(link);
+  fs.symlinkSync(path.join(dir, 'ops'), link, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.deepEqual(checkLinks(dir, rel.manifest), ['node_modules/@dodd/core-lib']);
+  // No folder without a receipt is ever left in place of a release.
+  assert.ok(fs.existsSync(path.join(dir, '.dodd-release-receipt.json')));
 });

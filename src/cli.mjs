@@ -9,7 +9,8 @@ import { spawn } from 'node:child_process';
 import { CORE_REPO, PLATFORMS } from './verify/artifact.mjs';
 import { FetchError } from './verify/fetch.mjs';
 import { InstallError, installCore } from './install.mjs';
-import { classifyOrg, coreEntry, defaultOrg, recordInstall, resolveOrg } from './org.mjs';
+import { LockError } from './lock.mjs';
+import { OrgError, checkCore, classifyOrg, defaultOrg, readOwnedJson, recordInstall, resolveOrg } from './org.mjs';
 
 export const MIN_NODE = 24;
 /** Exit code when the core is installed but has no `setup` action yet (core PR 8). */
@@ -23,8 +24,8 @@ const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zon
       (default ~/dodd), verify it, then run the core's own setup.
   dodd <command> [args]   [--org <folder>]
       Run a core command (start, open, stop, update, doctor, ...) through
-      <org>/dodd-core/ops/scripts/dodd.mjs. The org is --org, else the folder
-      you are in (or one above it), else the last one setup recorded.
+      <org>/dodd-core/ops/scripts/dodd.mjs. The org is --org, else the
+      recorded org you are in, else the last one setup recorded.
   dodd --version | --help
 `;
 
@@ -113,8 +114,10 @@ export function coreHasSetup(org) {
   }
 }
 
-export async function setup(argv, io) {
+export async function setup(argv, io, orgFromMain = null) {
   const o = parseSetup(argv);
+  if (orgFromMain && o.org) throw new CliError('--org is given twice.', 2);
+  o.org ??= orgFromMain;
   checkHost(io);
   const org = path.resolve(o.org ?? defaultOrg(io.home));
   const kind = classifyOrg(org);
@@ -127,19 +130,26 @@ export async function setup(argv, io) {
   }
   if (kind === 'org' && fs.existsSync(path.join(org, 'dodd-core'))) {
     say(`The Dodd core is already installed in ${org}; use \`dodd update\` to change its version.`);
+    // Record it (again) when it is a verified release install, so forwarding finds it.
+    const current = readOwnedJson(path.join(org, 'versions', 'state.json'), 'the versions state')?.repos?.['dodd-core'];
+    if (current?.kind === 'artifact') {
+      checkCore(org, { explicit: false });
+      recordInstall(io.home, { org, version: current.current, kind: 'artifact' });
+    }
   } else {
     if (!o.yes && !(await ask(io, `Install the Dodd core into ${org}?`, true))) throw new CliError('Setup cancelled.');
     const r = await installCore({ org, tag: o.tag, from: o.from ? path.resolve(o.from) : null, installedBy: `${PKG.name}@${PKG.version}`, log: say, ...io.fetchOpts });
     recordInstall(io.home, { org, version: r.version, kind: 'artifact' });
     say(`Installed Dodd core ${r.version} in ${org}.`);
   }
+  const entry = checkCore(org, { explicit: !!o.org });
   if (!coreHasSetup(org)) {
     say(`This core has no setup step yet, so the workspace was not created. Run \`dodd setup --org ${JSON.stringify(org)}\` again after updating the core, or follow https://github.com/${CORE_REPO}/blob/main/docs/setup.md.`);
     return EXIT_NO_CORE_SETUP;
   }
   // The handover contract with the core's setup action (core PR 8).
   say('Handing over to the core setup.');
-  return runNode(coreEntry(org), ['setup', '--org', org, ...(o.yes ? ['--yes'] : []), ...o.pass], {
+  return runNode(entry, ['setup', '--org', org, ...(o.yes ? ['--yes'] : []), ...o.pass], {
     env: { ...process.env, DODD_SETUP_INSTALLED_BY: `${PKG.name}@${PKG.version}` },
   });
 }
@@ -147,9 +157,8 @@ export async function setup(argv, io) {
 export async function forward(argv, io) {
   const { org: explicit, rest } = takeOrg(argv);
   const found = resolveOrg({ explicit, cwd: io.cwd, home: io.home });
-  if (!found) throw new CliError('No Dodd org found here or in ~/.dodd/installs.json. Run `dodd setup` first, or pass --org <folder>.');
-  const entry = coreEntry(found.org);
-  if (!fs.existsSync(entry)) throw new CliError(`${found.org} (from ${found.source}) has no Dodd core: ${entry} is missing. Run \`dodd setup --org ${JSON.stringify(found.org)}\`.`);
+  if (!found) throw new CliError('No Dodd org is recorded in ~/.dodd/installs.json. Run `dodd setup` first, or pass --org <folder>.');
+  const entry = checkCore(found.org, { explicit: found.source === '--org' });
   return runNode(entry, rest, { cwd: io.cwd });
 }
 
@@ -160,8 +169,15 @@ export async function main(argv, io = {}) {
     ...io,
   };
   io.interactive ??= !!(io.stdin.isTTY && io.stdout.isTTY);
-  const [cmd] = argv;
   try {
+    // `dodd --org X setup` is setup too: take --org off the front first.
+    let orgFirst = null;
+    if (argv[0] === '--org' || argv[0]?.startsWith('--org=')) {
+      const { org, rest } = takeOrg(argv.slice(0, argv[0] === '--org' ? 2 : 1));
+      orgFirst = org;
+      argv = [...rest, ...argv.slice(argv[0] === '--org' ? 2 : 1)];
+    }
+    const [cmd] = argv;
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
       io.stdout.write(HELP);
       return cmd ? 0 : 2;
@@ -170,13 +186,15 @@ export async function main(argv, io = {}) {
       io.stdout.write(`${PKG.version}\n`);
       return 0;
     }
-    if (cmd === 'setup') return await setup(argv.slice(1), io);
-    return await forward(argv, io);
+    if (cmd === 'setup') return await setup(argv.slice(1), io, orgFirst);
+    return await forward(orgFirst ? ['--org', orgFirst, ...argv] : argv, io);
   } catch (e) {
-    if (e instanceof CliError || e instanceof FetchError || e instanceof InstallError) {
+    if (e instanceof CliError || e instanceof FetchError || e instanceof InstallError || e instanceof OrgError || e instanceof LockError) {
       io.stderr.write(`dodd: ${e.message}\n`);
       return e.exitCode ?? 1;
     }
-    throw e;
+    // Anything else is a bug or the file system: say what, without a stack unless asked.
+    io.stderr.write(`dodd: unexpected error: ${e?.message ?? e}${process.env.DODD_DEBUG ? `\n${e?.stack ?? ''}` : ' (set DODD_DEBUG=1 for details)'}\n`);
+    return 1;
   }
 }

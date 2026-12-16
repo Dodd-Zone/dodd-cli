@@ -5,7 +5,8 @@
 //
 // For now this copy runs ahead of the core: it already has the fixes the core's PR 4
 // review asked for (compare against refs/heads/main, a lock on the download folder, no
-// receipt or rejected file left after a failed run, stricter gh classification). When
+// receipt or rejected file left after a failed run, stricter gh classification, gh
+// found on PATH only). When
 // the core's fixed file lands, copy it here verbatim; the sync test fails until then.
 //
 // It finds a release of a Dodd-Zone repository through the GitHub Releases API (or in
@@ -98,8 +99,24 @@ export function parseSums(text) {
 
 // ------------------------------------------------------------------ token, http
 
+/**
+ * The gh executable as an absolute path, from PATH's absolute entries only, or null.
+ * Never a bare `gh`: on Windows that would also run a gh.exe from the current folder.
+ */
+export function findGh({ env = process.env, platform = process.platform } = {}) {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  const impl = platform === 'win32' ? path.win32 : path.posix;
+  const name = platform === 'win32' ? 'gh.exe' : 'gh';
+  for (const dir of (key ? env[key] : '').split(impl.delimiter)) {
+    if (!dir || !impl.isAbsolute(dir)) continue;
+    const file = impl.join(dir, name);
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+  }
+  return null;
+}
+
 /** A token for the GitHub API when one is at hand: GH_TOKEN, GITHUB_TOKEN, else `gh auth token --hostname github.com`; null without one. Never printed. */
-export function resolveToken({ env = process.env, gh = 'gh' } = {}) {
+export function resolveToken({ env = process.env, gh = findGh({ env }) } = {}) {
   const t = (env.GH_TOKEN || env.GITHUB_TOKEN || '').trim();
   if (t) return t;
   if (!gh) return null;
@@ -306,7 +323,7 @@ export function attestationArgs({ file, repo, tag }) {
  * or not signed in. Anything gh tried and did not finish (a timeout, too much output,
  * "no attestations found", another error) is failed. `spawn` is for tests.
  */
-export function ghAttest({ file, repo, tag, token, gh = 'gh', env = process.env, spawn = spawnSync }) {
+export function ghAttest({ file, repo, tag, token, gh = findGh({ env: process.env }), env = process.env, spawn = spawnSync }) {
   const opts = { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * MiB, env: { ...env, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' } };
   const help = gh ? spawn(gh, ['attestation', 'verify', '--help'], { ...opts, timeout: 30_000 }) : { error: { code: 'ENOENT' } };
   if (help.error?.code === 'ENOENT') return { result: 'not-checked', reason: 'gh is not installed' };

@@ -11,7 +11,9 @@
   `dodd-core` link, records the org in `~/.dodd/installs.json`, and hands over to the
   core's own setup. `--from <folder>` installs from downloaded files.
 - `dodd <command>`: forwards to the core's command line for the org given with
-  `--org`, the current folder, or the last install.
+  `--org`, the recorded org holding the current folder, or the last install. It runs
+  an installed release only when its link, `state.json` and install receipt agree, and
+  a git checkout only when named with `--org`.
 - Published from GitHub Actions with npm trusted publishing and provenance.
 
 ## 0.0.2

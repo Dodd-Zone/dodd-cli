@@ -5,35 +5,30 @@
 //   <org>/versions/cache/         the downloaded tarball, its manifest, SHA256SUMS, receipt.json
 //   <org>/versions/dodd-core@X.Y.Z/
 //     dodd-release.json           the release manifest
-//     .dodd-release-receipt.json  what was verified, and how (written last)
+//     .dodd-release-receipt.json  what was verified, and how
 //
-// The release folder is extracted into a temporary sibling, renamed into place, given
-// its links, re-hashed against the manifest, and only then gets its receipt. A folder
-// without a receipt is an unfinished install and is never used.
+// One run at a time per org (versions/.install.lock). The release is extracted into a
+// temporary sibling, given its links, hashed against the manifest and given its receipt
+// there; the rename into place is the commit. A release folder without a receipt was
+// not made by this installer and is never used or removed.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, createLink, sha256File, writeEntries } from './verify/artifact.mjs';
+import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, linkDestination, sha256File, writeEntries } from './verify/artifact.mjs';
 import { fetchRelease } from './verify/fetch.mjs';
-import { writeAtomic } from './org.mjs';
+import { acquireLock, pidAlive } from './lock.mjs';
+import { pathKey, readOwnedJson, writeAtomic } from './org.mjs';
 
 export const VERSIONS = 'versions';
 export const RECEIPT_SCHEMA = 'dodd.install-receipt/1';
+const win = process.platform === 'win32';
 
 export class InstallError extends Error {
-  /** `code`: exists, unfinished, not-a-link, verify, or a FetchError code. */
+  /** `code`: exists, unfinished, not-a-link, verify, state. */
   constructor(code, message) {
     super(message);
     this.code = code;
   }
 }
-
-const readJson = (file) => {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-};
 
 /** Files of the manifest that are missing on disk or hash differently (at most `max`). */
 export function checkFiles(dir, manifest, max = 5) {
@@ -47,73 +42,144 @@ export function checkFiles(dir, manifest, max = 5) {
   return bad;
 }
 
-/** Refuse a `<org>/dodd-core` that is a real folder (a git install); returns whether a link is there. */
+/** Links of the manifest that do not resolve to `<dir>/<destination>` (at most `max`). */
+export function checkLinks(dir, manifest, max = 5) {
+  const bad = [];
+  const real = (p) => {
+    try {
+      return pathKey(fs.realpathSync.native(p));
+    } catch {
+      return null;
+    }
+  };
+  for (const l of manifest.links) {
+    const want = real(path.join(dir, ...linkDestination(l).split('/')));
+    if (!want || real(path.join(dir, ...l.path.split('/'))) !== want) bad.push(l.path);
+    if (bad.length >= max) break;
+  }
+  return bad;
+}
+
+/**
+ * Create a manifest link inside `tmp` so that it is right once `tmp` is renamed to
+ * `final`: a relative symlink, or on Windows a junction (absolute) aimed at `final`.
+ */
+function createLinkFor(tmp, final, link) {
+  const dest = linkDestination(link);
+  if (!dest) throw new InstallError('verify', `link ${link.path} leaves the release folder.`);
+  const abs = path.join(tmp, ...link.path.split('/'));
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  if (win && link.type === 'dir') fs.symlinkSync(path.join(final, ...dest.split('/')), abs, 'junction');
+  else fs.symlinkSync(link.target, abs, link.type);
+}
+
+/** Refuse a `<org>/dodd-core` that is a real folder (a git install). */
 function checkCoreLink(link) {
   const st = fs.lstatSync(link, { throwIfNoEntry: false });
   if (st && !st.isSymbolicLink()) throw new InstallError('not-a-link', `${link} is a real folder (a git install?), not a link: leaving it alone.`);
-  return !!st;
 }
 
-/** Point `<org>/dodd-core` at the release folder. */
+/** Point `<org>/dodd-core` at `target`: the new link is made before the old one goes (atomic off Windows). */
 function linkCore(link, target) {
-  if (checkCoreLink(link)) fs.unlinkSync(link);
-  fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+  checkCoreLink(link);
+  if (!win) {
+    const tmp = `${link}.new-${process.pid}`;
+    fs.rmSync(tmp, { force: true });
+    fs.symlinkSync(target, tmp, 'dir');
+    fs.renameSync(tmp, link);
+    return;
+  }
+  // A junction cannot be renamed over another: about a millisecond without a link.
+  if (fs.lstatSync(link, { throwIfNoEntry: false })) fs.unlinkSync(link);
+  fs.symlinkSync(target, link, 'junction');
 }
 
 /**
  * Fetch, verify and install the core release into `org`. Options: org, tag, from,
  * and anything fetchRelease takes (api, web, token, attest, policy, platform, arch).
- * Returns { dir, version, reused, receipt }. Throws InstallError or FetchError.
+ * Returns { dir, version, reused, receipt }. Throws InstallError, FetchError or LockError.
  */
 export async function installCore({ org, log = () => {}, installedBy = null, now = () => new Date(), ...fetchOpts }) {
   const versions = path.join(org, VERSIONS);
-  checkCoreLink(path.join(org, CORE_NAME));
-  log(fetchOpts.from ? `Reading the release from ${fetchOpts.from}` : `Looking up ${fetchOpts.tag ?? 'the latest release'} of ${CORE_REPO}`);
-  const got = await fetchRelease({ ...fetchOpts, repo: CORE_REPO, name: CORE_NAME, cacheDir: path.join(versions, 'cache'), now });
-  const { version } = got.receipt;
-  log(`Verified ${got.receipt.assets.tarball.name}: SHA-256 ok, on main: ${got.receipt.onMain}, attestation: ${got.receipt.attestation.result}`);
-  const dir = path.join(versions, `${CORE_NAME}@${version}`);
-  let reused = false;
-  const receiptFile = path.join(dir, RECEIPT_FILE);
-
-  if (fs.existsSync(dir)) {
-    const old = readJson(receiptFile);
-    if (!old) throw new InstallError('unfinished', `${dir} exists without a receipt (an unfinished install?). Remove it and run setup again.`);
-    if (old.assets?.tarball?.sha256 !== got.receipt.assets.tarball.sha256) throw new InstallError('exists', `${dir} holds another build of ${version}; leaving it alone.`);
-    const bad = checkFiles(dir, got.manifest);
-    if (bad.length) throw new InstallError('verify', `${dir} no longer matches its manifest (${bad[0]}). Remove it and run setup again.`);
-    reused = true;
-    log(`Using the installed ${path.basename(dir)}`);
-  } else {
-    // Our own leftovers from an interrupted run: `.<name>@<version>.extract-<pid>`.
-    const prefix = `.${CORE_NAME}@${version}.extract-`;
-    for (const n of fs.readdirSync(versions)) if (n.startsWith(prefix)) fs.rmSync(path.join(versions, n), { recursive: true, force: true });
-    const tmp = path.join(versions, `${prefix}${process.pid}`);
-    log(`Extracting ${got.entries.length} files`);
-    writeEntries(tmp, got.entries);
-    fs.renameSync(tmp, dir);
-    // Links after the rename: a Windows junction stores its absolute target.
-    for (const l of got.manifest.links) createLink(dir, l);
-    const bad = checkFiles(dir, got.manifest);
-    if (bad.length) throw new InstallError('verify', `the extracted ${path.basename(dir)} does not match its manifest (${bad[0]}).`);
-    if (sha256File(path.join(dir, MANIFEST_FILE)) !== got.receipt.assets.manifest.sha256) throw new InstallError('verify', `${MANIFEST_FILE} changed during the install.`);
-  }
-  const receipt = reused ? readJson(receiptFile) : {
-    ...got.receipt, schema: RECEIPT_SCHEMA, fetchReceipt: got.receipt.schema, kind: 'artifact', installedBy,
-    manifestSha256: got.receipt.assets.manifest.sha256, repaired: {}, installedAt: now().toISOString(),
-  };
-  if (!reused) writeAtomic(receiptFile, `${JSON.stringify(receipt, null, 2)}\n`);
-
-  const stateFile = path.join(versions, 'state.json');
-  const state = readJson(stateFile) ?? { repos: {} };
   const link = path.join(org, CORE_NAME);
-  const prev = state.repos?.[CORE_NAME];
-  state.repos = { ...state.repos, [CORE_NAME]: {
-    kind: 'artifact', link, store: null, current: version,
-    previous: prev && prev.current !== version ? prev.current : prev?.previous ?? null,
-  } };
-  writeAtomic(stateFile, `${JSON.stringify({ ...state, schema: 1, updated: now().toISOString() }, null, 2)}\n`);
-  linkCore(link, dir);
-  log(`${link} -> ${path.relative(org, dir)}`);
-  return { dir, version, reused, receipt };
+  checkCoreLink(link);
+  const stateFile = path.join(versions, 'state.json');
+  const readState = () => {
+    let s;
+    try {
+      s = readOwnedJson(stateFile, 'the versions state');
+    } catch (e) {
+      throw new InstallError('state', e.message);
+    }
+    if (s !== null && (typeof s !== 'object' || (s.repos !== undefined && (typeof s.repos !== 'object' || s.repos === null)))) {
+      throw new InstallError('state', `${stateFile} is not a versions state; fix or move it, then run again.`);
+    }
+    return s ?? { repos: {} };
+  };
+  readState(); // refuse early, before downloading anything
+  const release = acquireLock(path.join(versions, '.install.lock'), `the org ${org}`);
+  try {
+    log(fetchOpts.from ? `Reading the release from ${fetchOpts.from}` : `Looking up ${fetchOpts.tag ?? 'the latest release'} of ${CORE_REPO}`);
+    const got = await fetchRelease({ ...fetchOpts, repo: CORE_REPO, name: CORE_NAME, cacheDir: path.join(versions, 'cache'), now });
+    const { version } = got.receipt;
+    log(`Verified ${got.receipt.assets.tarball.name}: SHA-256 ok, on main: ${got.receipt.onMain}, attestation: ${got.receipt.attestation.result}`);
+    const dir = path.join(versions, `${CORE_NAME}@${version}`);
+    const receiptFile = (d) => path.join(d, RECEIPT_FILE);
+    let reused = false;
+    let receipt;
+
+    if (fs.existsSync(dir)) {
+      const old = readOwnedJson(receiptFile(dir), 'the install receipt');
+      if (!old) throw new InstallError('unfinished', `${dir} exists without an install receipt, so this installer did not finish it; remove it and run setup again.`);
+      if (old.assets?.tarball?.sha256 !== got.receipt.assets.tarball.sha256) throw new InstallError('exists', `${dir} holds another build of ${version}; leaving it alone.`);
+      const bad = [...checkFiles(dir, got.manifest), ...checkLinks(dir, got.manifest)];
+      if (bad.length) throw new InstallError('verify', `${dir} no longer matches its manifest (${bad[0]}); remove it and run setup again.`);
+      reused = true;
+      receipt = old;
+      log(`Using the installed ${path.basename(dir)}`);
+    } else {
+      // Leftovers of interrupted runs (`.<name>@<version>.extract-<pid>`) whose process is gone.
+      const prefix = `.${CORE_NAME}@${version}.extract-`;
+      for (const n of fs.readdirSync(versions)) {
+        if (n.startsWith(prefix) && !pidAlive(Number(n.slice(prefix.length)))) fs.rmSync(path.join(versions, n), { recursive: true, force: true });
+      }
+      const tmp = path.join(versions, `${prefix}${process.pid}`);
+      fs.rmSync(tmp, { recursive: true, force: true });
+      try {
+        log(`Extracting ${got.entries.length} files`);
+        writeEntries(tmp, got.entries);
+        for (const l of got.manifest.links) createLinkFor(tmp, dir, l);
+        const bad = checkFiles(tmp, got.manifest);
+        if (bad.length) throw new InstallError('verify', `the extracted ${path.basename(dir)} does not match its manifest (${bad[0]}).`);
+        if (sha256File(path.join(tmp, MANIFEST_FILE)) !== got.receipt.assets.manifest.sha256) throw new InstallError('verify', `${MANIFEST_FILE} changed during the install.`);
+        receipt = {
+          ...got.receipt, schema: RECEIPT_SCHEMA, fetchReceipt: got.receipt.schema, kind: 'artifact', installedBy,
+          manifestSha256: got.receipt.assets.manifest.sha256, repaired: {}, installedAt: now().toISOString(),
+        };
+        writeAtomic(receiptFile(tmp), `${JSON.stringify(receipt, null, 2)}\n`);
+        fs.renameSync(tmp, dir); // the commit point
+      } catch (e) {
+        fs.rmSync(tmp, { recursive: true, force: true });
+        throw e;
+      }
+      const badLinks = checkLinks(dir, got.manifest);
+      if (badLinks.length) {
+        fs.rmSync(dir, { recursive: true, force: true }); // ours, made a moment ago
+        throw new InstallError('verify', `link ${badLinks[0]} does not resolve inside ${path.basename(dir)}.`);
+      }
+    }
+
+    const state = readState();
+    const prev = state.repos?.[CORE_NAME];
+    state.repos = { ...state.repos, [CORE_NAME]: {
+      kind: 'artifact', link, store: null, current: version,
+      previous: prev && prev.current !== version ? prev.current : prev?.previous ?? null,
+    } };
+    writeAtomic(stateFile, `${JSON.stringify({ ...state, schema: 1, updated: now().toISOString() }, null, 2)}\n`);
+    linkCore(link, dir);
+    log(`${link} -> ${path.relative(org, dir)}`);
+    return { dir, version, reused, receipt };
+  } finally {
+    release();
+  }
 }

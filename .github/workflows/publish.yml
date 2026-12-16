@@ -1,12 +1,16 @@
 name: publish
 
 # Publish @dodd-zone/dodd to npm with trusted publishing: npm trusts this workflow
-# (repo Dodd-Zone/dodd-cli, file publish.yml) through GitHub's OIDC token, so there is
-# no NPM_TOKEN secret, and the package gets a provenance statement. The owner configures
-# the trusted publisher on npmjs.com and then disallows tokens (README, "Releasing").
+# (repo Dodd-Zone/dodd-cli, file publish.yml, environment npm) through GitHub's OIDC
+# token, so there is no NPM_TOKEN secret, and the package gets a provenance statement.
 #
 # Runs on a v* tag push or a published release. Both can fire for one release: the
-# second run finds the version on npm and skips. The tag must equal package.json's version.
+# second run finds the version on npm and skips. Guards, in order:
+# - the tag equals package.json's version, and the tagged commit is on main;
+# - lint and tests pass, in a job that cannot mint an OIDC token;
+# - the publish job runs in the `npm` environment (a required reviewer and a v* rule,
+#   set by the owner), and only it has id-token: write.
+# A version with a pre-release part (1.2.0-rc.1) is published under the `next` tag.
 on:
   push:
     tags: ['v*']
@@ -20,9 +24,45 @@ concurrency:
 permissions: {}
 
 jobs:
-  publish:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      dist-tag: ${{ steps.check.outputs.dist-tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the tag, the version and the branch
+        id: check
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          NAME=$(node -p "require('./package.json').name")
+          if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then echo "::error::$TAG ($GITHUB_SHA) is not on main"; exit 1; fi
+          case "$VERSION" in *-*) echo "dist-tag=next" >> "$GITHUB_OUTPUT" ;; *) echo "dist-tag=latest" >> "$GITHUB_OUTPUT" ;; esac
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm; nothing to publish."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - run: npm run lint && npm test
+
+  publish:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
     permissions:
       contents: read
       id-token: write
@@ -35,22 +75,12 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Check the tag, the version and npm
-        id: check
-        env:
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+      - name: Check npm
+        # Trusted publishing needs npm 11.5.1 or newer.
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          NAME=$(node -p "require('./package.json').name")
-          if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
-          # Trusted publishing needs npm 11.5.1 or newer.
           node -e "const [a,b,c]=process.argv[1].split('.').map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" \
             || { echo "::error::npm $(npm --version) is older than 11.5.1"; exit 1; }
-          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
-            echo "$NAME@$VERSION is already on npm; nothing to publish."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.check.outputs.skip != 'true'
-        run: npm run lint && npm test
-      - if: steps.check.outputs.skip != 'true'
-        run: npm publish --provenance --access public
+      - name: Publish
+        env:
+          DIST_TAG: ${{ needs.check.outputs.dist-tag }}
+        run: npm publish --provenance --access public --tag "$DIST_TAG"

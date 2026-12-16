@@ -27,7 +27,8 @@ README).
 1. Checks Node and the platform.
 2. Picks the org folder: `~/dodd`, or the one you give with `--org <folder>`. If the
    folder exists and holds something other than Dodd, it asks first (with `--yes` it
-   refuses, unless you named the folder with `--org`).
+   refuses, unless you named the folder with `--org`). A folder left by a setup that
+   failed counts as Dodd's, so running setup again just works.
 3. Downloads this platform's core release from GitHub Releases and verifies it (below).
 4. Installs it side by side, so later updates and rollbacks never touch a running copy:
 
@@ -52,8 +53,15 @@ instead of the latest), `--from <folder>` (offline: a folder holding the tarball
 
 `dodd <command>` runs the core's command line, `<org>/dodd-core/ops/scripts/dodd.mjs`,
 for example `dodd start`, `dodd open`, `dodd stop`, `dodd update`, `dodd doctor`. The
-org is the one given with `--org`, else the folder you are in (or one above it), else
-the last one `setup` recorded in `~/.dodd/installs.json`.
+org is the one given with `--org`, else the org recorded in `~/.dodd/installs.json`
+that holds the folder you are in, else the last one `setup` recorded. A `dodd-core`
+folder that merely sits above you (in a cloned repository, or one someone created at
+the top of a drive) is never run on its own.
+
+Before it runs an installed release, `dodd` checks that `<org>/dodd-core` points into
+`<org>/versions/`, that `versions/state.json` names that version as current, and that
+the release folder holds its install receipt. A git checkout of the core runs only
+when you name its org with `--org`.
 
 ## How the download is verified
 
@@ -64,7 +72,7 @@ Before anything is extracted or run, in this order:
 2. The tarball and the release manifest (`dodd-release.json`) hash to their lines in
    the release's `SHA256SUMS`, and to the digests GitHub reports for the assets.
 3. The manifest names this repository, version, commit and platform.
-4. When the [GitHub CLI](https://cli.github.com) is installed and signed in,
+4. When the [GitHub CLI](https://cli.github.com) is installed (found on PATH only) and signed in,
    `gh attestation verify` checks that the tarball was built by the core's release
    workflow at that tag. Without `gh` this is recorded as `not-checked` and the
    install goes on; a failed check stops it.
@@ -84,7 +92,9 @@ To check a release by hand:
 ```bash
 gh release download v0.61.0 --repo Dodd-Zone/dodd --pattern 'dodd-core-0.61.0-linux-x64.*' --pattern SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify dodd-core-0.61.0-linux-x64.tar.gz --repo Dodd-Zone/dodd
+gh attestation verify dodd-core-0.61.0-linux-x64.tar.gz --repo Dodd-Zone/dodd \
+  --signer-workflow Dodd-Zone/dodd/.github/workflows/release-artifacts.yml \
+  --source-ref refs/tags/v0.61.0 --deny-self-hosted-runners
 ```
 
 This package itself is published from this repository's `publish.yml` workflow with

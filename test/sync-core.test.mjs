@@ -27,7 +27,11 @@ const blocks = (text, marker) => lf(text).slice(lf(text).indexOf(marker)).split(
 
 test('artifact.mjs: every copied block is in the core unchanged', { skip: skipArtifact }, () => {
   const core = lf(fs.readFileSync(coreFile('release-artifact.mjs'), 'utf8'));
-  const missing = blocks(own('../src/verify/artifact.mjs'), '// ---').filter((b) => !core.includes(b));
+  const text = lf(own('../src/verify/artifact.mjs'));
+  // The constants above the first section (CORE_REPO, MODES, ...) line by line, then every block below it.
+  const consts = text.slice(0, text.indexOf('// ---')).split('\n').filter((l) => /^(export )?const /.test(l));
+  assert.ok(consts.length >= 8, 'the header constants were found');
+  const missing = [...consts, ...blocks(text, '// ---')].filter((b) => !core.includes(b));
   assert.deepEqual(missing.map((b) => b.split('\n')[0]), [], 'these blocks differ from the core');
 });
 

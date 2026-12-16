@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fetchRelease, ghAttest, parseSums } from '../src/verify/fetch.mjs';
+import { fetchRelease, findGh, ghAttest, parseSums } from '../src/verify/fetch.mjs';
 import { EXPECTED_FILES, FETCH_CASES, runCase } from './helpers/fetch-cases.mjs';
 import { HOST, makeRelease, serveRelease, serverOpts, tmpDir } from './helpers/release.mjs';
 
@@ -16,6 +16,11 @@ const EXPECT = {
   'a good release, latest and by tag agree': true,
   'the tarball changed after the sums': 'digest',
   'the API digest disagrees with SHA256SUMS': 'digest',
+  'the API digest is wrong, SHA256SUMS right': 'digest',
+  'an asset URL on another origin': 'untrusted',
+  'a resume answered at the wrong offset starts over': true,
+  'an HTTPS redirect to HTTP': 'untrusted',
+  'an API redirect to another origin gets no token': true,
   'the tag is not on main': 'off-main',
   'the tag is ahead of main': 'off-main',
   'no asset for this platform': 'no-asset',
@@ -42,6 +47,8 @@ for (const [name, fn] of FETCH_CASES) {
       assert.equal(r.ok, true, r.message);
       assert.deepEqual(r.files, EXPECTED_FILES);
       assert.equal(r.receipt.version, '0.61.0');
+      if ('tarballGets' in r) assert.equal(r.tarballGets, 2, 'the bad resume, then a fresh download');
+      if ('tokenToApi' in r) assert.deepEqual([r.tokenToApi, r.tokenElsewhere], [true, false], 'the token goes to the API origin only');
     } else assert.equal(r.code, EXPECT[name], r.message ?? JSON.stringify(r));
   });
 }
@@ -128,4 +135,16 @@ test('gh: only a missing, too old or signed-out gh is not-checked; anything gh d
   assert.equal(run(helpOk, { error: { code: 'ENOBUFS' } }).result, 'failed');
   assert.equal(run(helpOk, { status: 1, stdout: '', stderr: 'no attestations found' }).result, 'failed');
   assert.equal(run({ error: { code: 'ETIMEDOUT' } }).result, 'failed');
+});
+
+test('gh is found on PATH by absolute entries only, never in the current folder', (t) => {
+  const base = tmpDir('gh');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const name = process.platform === 'win32' ? 'gh.exe' : 'gh';
+  fs.writeFileSync(path.join(base, name), '');
+  const key = process.platform === 'win32' ? 'Path' : 'PATH';
+  const rel = path.relative(process.cwd(), base) || '.';
+  assert.equal(findGh({ env: { [key]: ['', '.', rel].join(path.delimiter) } }), null);
+  assert.equal(findGh({ env: { [key]: [rel, base].join(path.delimiter) } }), path.join(base, name));
+  assert.equal(findGh({ platform: 'win32', env: { PATH: '.;gh-dir' } }), null);
 });
