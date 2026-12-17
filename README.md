@@ -7,7 +7,6 @@
   <a href="https://github.com/Dodd-Zone/dodd-cli/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Dodd-Zone/dodd-cli/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="https://github.com/Dodd-Zone/dodd-cli/actions/workflows/publish.yml"><img alt="Publish" src="https://img.shields.io/github/actions/workflow/status/Dodd-Zone/dodd-cli/publish.yml?style=flat-square&label=publish"></a>
   <a href="https://www.npmjs.com/package/@dodd-zone/dodd"><img alt="npm" src="https://img.shields.io/npm/v/@dodd-zone/dodd?style=flat-square&logo=npm"></a>
-  <a href="https://github.com/Dodd-Zone/dodd-cli/pkgs/npm/dodd"><img alt="GitHub Packages" src="https://img.shields.io/badge/GitHub%20Packages-%40dodd--zone%2Fdodd-24292f?style=flat-square&logo=github"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/Dodd-Zone/dodd-cli?style=flat-square"></a>
   <a href="https://nodejs.org"><img alt="Node" src="https://img.shields.io/node/v/@dodd-zone/dodd?style=flat-square"></a>
 </p>
@@ -45,7 +44,7 @@ over to the core's own setup. Every other `dodd` command runs the installed core
 **Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) ·
 [What `dodd setup` does](#what-dodd-setup-does) · [Every other command](#every-other-command) ·
 [How the download is verified](#how-the-download-is-verified) ·
-[Also on GitHub Packages](#also-on-github-packages) · [Troubleshooting](#troubleshooting) ·
+[Troubleshooting](#troubleshooting) ·
 [Contributing](#contributing-and-releasing)
 
 ## Quick start
@@ -196,29 +195,6 @@ gh attestation verify dodd-core-0.61.0-linux-x64.tar.gz --repo Dodd-Zone/dodd \
 This package itself is published from this repository's `publish.yml` workflow with
 npm trusted publishing, so npm shows its provenance; `npm audit signatures` checks it.
 It has no dependencies.
-
-</details>
-
-## Also on GitHub Packages
-
-The same versions are published to GitHub Packages, so the package shows on this
-repository. npmjs stays the recommended source: `npx @dodd-zone/dodd@latest setup`.
-
-> [!WARNING]
-> GitHub's npm registry needs a token with `read:packages` even for public packages,
-> and the versions published there carry no npm provenance; the npmjs ones do.
-
-<details>
-<summary><b>Install from GitHub Packages</b></summary>
-
-In your `~/.npmrc` (or a project's `.npmrc`):
-
-```ini
-@dodd-zone:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
-```
-
-Then `npx @dodd-zone/dodd@latest setup` works as above.
 
 </details>
 
