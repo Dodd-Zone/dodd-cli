@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- CI runs lint and tests on Linux and Windows only; macOS stays in the weekly
+  `install-smoke.yml` run.
+
 ## 0.1.1
 
 - `publish.yml` now publishes only to npmjs, with provenance.
