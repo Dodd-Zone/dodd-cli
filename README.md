@@ -1,38 +1,29 @@
+<div align="center">
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img alt="Dōdd @dodd-zone/dodd: the installer, a verified core release set up without Git or pnpm. Install with npx @dodd-zone/dodd@latest setup." src="docs/assets/banner-light.svg" width="100%">
+  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd CLI. Install a core release, create a local workspace and launch the dashboard.">
 </picture>
 
-<p align="center">
-  <a href="https://github.com/Dodd-Zone/dodd-cli/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Dodd-Zone/dodd-cli/ci.yml?branch=main&style=flat-square&label=CI"></a>
-  <a href="https://github.com/Dodd-Zone/dodd-cli/actions/workflows/publish.yml"><img alt="Publish" src="https://img.shields.io/github/actions/workflow/status/Dodd-Zone/dodd-cli/publish.yml?style=flat-square&label=publish"></a>
-  <a href="https://www.npmjs.com/package/@dodd-zone/dodd"><img alt="npm" src="https://img.shields.io/npm/v/@dodd-zone/dodd?style=flat-square&logo=npm"></a>
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/Dodd-Zone/dodd-cli?style=flat-square"></a>
-  <a href="https://nodejs.org"><img alt="Node" src="https://img.shields.io/node/v/@dodd-zone/dodd?style=flat-square"></a>
-</p>
-
-<p align="center">
-  <a href="https://dodd.zone"><b>Website</b></a> ·
-  <a href="#quick-start"><b>Install</b></a> ·
-  <a href="https://github.com/Dodd-Zone/dodd"><b>Core</b></a> ·
+<p>
+  <a href="https://dodd.zone/"><b>Website</b></a> ·
+  <a href="#quick-start"><b>Setup</b></a> ·
+  <a href="https://github.com/Dodd-Zone/dodd/blob/main/docs/setup.md"><b>Docs</b></a> ·
   <a href="https://github.com/Dodd-Zone/dodd/releases"><b>Releases</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
 
-`dodd setup` downloads a prebuilt release of the [Dōdd core](https://github.com/Dodd-Zone/dodd)
-for your platform, verifies it, installs it side by side with earlier versions, and hands
-over to the core's own setup. Every other `dodd` command runs the installed core.
+</div>
 
-<p align="center">
-  <img alt="Output of npx @dodd-zone/dodd@latest setup --yes on Windows: looking up the latest release, verified dodd-core-0.61.0-win32-x64.tar.gz (SHA-256 ok, on main: verified, attestation: verified), extracting 17566 files, linking dodd-core to versions/dodd-core@0.61.0, installed, handing over to the core setup." src="docs/assets/setup-terminal.svg" width="100%">
-  <sub>A real run on Windows with the GitHub CLI signed in; only the user folder is shortened.</sub>
-</p>
+`dodd setup` downloads a prebuilt release of the [Dōdd core](https://github.com/Dodd-Zone/dodd)
+for your platform, verifies it, installs it alongside any existing releases, and hands
+over to the core’s own setup. Commands such as `dodd start` and `dodd update` run the installed core.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="docs/assets/icons/shield.svg" width="40" alt=""><br><b>Verified first</b><br><sub>Tag on <code>main</code>, SHA-256 sums, the release manifest and the build attestation are checked before anything is extracted.</sub></td>
-    <td width="33%" valign="top"><img src="docs/assets/icons/download.svg" width="40" alt=""><br><b>No Git, no pnpm</b><br><sub>A prebuilt release for Windows x64, Linux x64 or macOS on Apple silicon. You need only Node.</sub></td>
-    <td width="33%" valign="top"><img src="docs/assets/icons/undo.svg" width="40" alt=""><br><b>Side by side</b><br><sub>Each version gets its own folder, so <code>dodd update</code> and <code>dodd rollback</code> never touch a running copy.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/shield.svg" width="40" alt=""><br><b>Verified first</b><br><sub>Online setup checks the release tag, SHA-256 sums and manifest. It checks the attestation when an authenticated GitHub CLI can verify it.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/download.svg" width="40" alt=""><br><b>No Git, no pnpm</b><br><sub>Install the prebuilt core with Node.js. Optional catalog packs require Git.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/undo.svg" width="40" alt=""><br><b>Side by side</b><br><sub>Each release gets its own folder. Update switches to the new release and rollback can restore the previous one.</sub></td>
   </tr>
   <tr>
     <td valign="top"><img src="docs/assets/icons/terminal.svg" width="40" alt=""><br><b>One command</b><br><sub><code>dodd</code> runs the core for the right org and workspace, whatever your shell says.</sub></td>
@@ -55,12 +46,10 @@ over to the core's own setup. Every other `dodd` command runs the installed core
 > core from source (see its README).
 
 ```bash
-npx @dodd-zone/dodd@latest setup   # install the core into ~/dodd and set it up
-npm install -g @dodd-zone/dodd     # optional: the `dodd` command on your PATH
-dodd start                         # start the dashboard
-dodd update                        # move to a newer core release
-dodd rollback                      # go back to the previous one
+npx @dodd-zone/dodd@latest setup
 ```
+
+Run `npx @dodd-zone/dodd@latest start` to start the dashboard again.
 
 > [!TIP]
 > `npx` runs the installer without installing it. Install the package globally
@@ -69,7 +58,8 @@ dodd rollback                      # go back to the previous one
 > [!NOTE]
 > `dodd update` and `dodd rollback` are the core's commands. Each core version lives in
 > its own folder under `~/dodd/versions/`, and the previous one stays there, so a
-> rollback has something to go back to.
+> rollback has something to go back to. `dodd rollback` previews the change. Stop the
+> dashboard and run `dodd rollback --yes` to apply it, then `dodd start`.
 
 <details>
 <summary><b>Options of <code>dodd setup</code></b></summary>
@@ -87,13 +77,12 @@ Anything else is passed to the core's own setup.
 
 ## How it works
 
-```mermaid
-flowchart LR
-  A["npx @dodd-zone/dodd setup"] --> B["GitHub release of Dodd-Zone/dodd<br/>tarball · SHA256SUMS · attestation"]
-  B --> C["verify<br/>tag on main · SHA-256 · manifest · attestation"]
-  C --> D["~/dodd/versions/dodd-core@X<br/>+ workspace (core setup)"]
-  D --> E["dodd start"]
-```
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/setup-compact-dark.svg">
+  <source media="(max-width: 640px)" srcset="docs/assets/setup-compact-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/setup-dark.svg">
+  <img src="docs/assets/setup-light.svg" width="100%" alt="Install a core release, create a local workspace and launch the dashboard.">
+</picture>
 
 ## What `dodd setup` does
 
@@ -103,7 +92,7 @@ flowchart LR
    refuses, unless you named the folder with `--org`). A folder left by a setup that
    failed counts as Dōdd's, so running setup again just works.
 3. Downloads this platform's core release from GitHub Releases and verifies it (below).
-4. Installs it side by side, so later updates and rollbacks never touch a running copy:
+4. Installs it alongside other core releases:
 
    ```text
    <org>/dodd-core                 link to versions/dodd-core@X.Y.Z
@@ -226,9 +215,7 @@ See the [contributing guide](CONTRIBUTING.md). Changes are listed in the
 
 ## License
 
-MIT. The banner draws its text as outlines of Inter and JetBrains Mono, and the terminal
-image embeds JetBrains Mono; both fonts are under the SIL Open Font License
-([texts](docs/assets/fonts/)).
+MIT. See [LICENSE](LICENSE).
 
 ---
 
