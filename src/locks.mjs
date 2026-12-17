@@ -30,12 +30,13 @@ function sleepMs(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function retrying(fn) {
+/** Run fn, again after a short backoff while Windows refuses it for a moment (EPERM, EBUSY, EACCES). */
+export function retrying(fn, { retries = RETRIES } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
       return fn();
     } catch (e) {
-      if (!RETRYABLE.has(e?.code) || attempt >= RETRIES) throw e;
+      if (!RETRYABLE.has(e?.code) || attempt >= retries) throw e;
       sleepMs(50 * (attempt + 1));
     }
   }

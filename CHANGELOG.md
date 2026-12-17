@@ -4,7 +4,9 @@
 
 - `publish.yml` now publishes only to npmjs, with provenance.
 - The verifier is the core's `release-fetch.mjs` at `v0.61.0` (it adds `listReleases` and
-  `verifyCached`); CI checks it against that tag.
+  `verifyCached`). CI checks the verifier, locks and journal reader against core `2075784`.
+- `dodd setup` stops if an update needs recovery and prints the recovery
+  command for the affected workspace.
 - `install-smoke.yml` (weekly and by hand) runs `npx @dodd-zone/dodd@latest setup --yes`
   and `dodd doctor` on Linux, macOS and Windows runners, publishing nothing.
 - The README banner and icons come from the shared Dōdd README generator, like the

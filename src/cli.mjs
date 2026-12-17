@@ -8,7 +8,7 @@ import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
 import { CORE_REPO, PLATFORMS } from './verify/release-artifact.mjs';
 import { FetchError } from './verify/fetch.mjs';
-import { InstallError, installCore } from './install.mjs';
+import { InstallError, withInstallLock } from './install.mjs';
 import { LockError } from './lock.mjs';
 import { OrgError, checkCore, classifyOrg, defaultOrg, orgWorkspace, readOwnedJson, recordInstall, resolveOrg } from './org.mjs';
 
@@ -63,11 +63,20 @@ export function parseSetup(argv) {
   const o = { org, yes: false, tag: null, from: null, pass: [] };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
+    if (a === '--') {
+      o.pass.push(...rest.slice(i));
+      break;
+    }
     if (a === '--yes' || a === '-y') o.yes = true;
     else if (a === '--tag' || a === '--from') {
       const v = rest[++i];
       if (!v || v.startsWith('--')) throw new CliError(`${a} needs a value.`, 2);
       o[a.slice(2)] = v;
+    } else if (a === '--ws') {
+      const v = rest[++i];
+      if (!v || v.startsWith('--') || o.ws) throw new CliError('--ws needs one workspace folder.', 2);
+      o.ws = path.resolve(v);
+      o.pass.push(a, v);
     } else o.pass.push(a);
   }
   if (o.tag && !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(o.tag)) throw new CliError(`--tag ${o.tag} is not a v<X.Y.Z> tag.`, 2);
@@ -130,21 +139,30 @@ export async function setup(argv, io, orgFromMain = null) {
     const ok = o.yes ? !!o.org : io.interactive && await ask(io, `${msg} Install Dodd into it anyway?`, false);
     if (!ok) throw new CliError(`${msg} Pick another folder with --org <folder>${o.yes ? ', or name this one with --org to use it' : ''}.`);
   }
-  if (kind === 'org' && fs.existsSync(path.join(org, 'dodd-core'))) {
-    say(`The Dodd core is already installed in ${org}; use \`dodd update\` to change its version.`);
-    // Record it (again) when it is a verified release install, so forwarding finds it.
-    const current = readOwnedJson(path.join(org, 'versions', 'state.json'), 'the versions state')?.repos?.['dodd-core'];
-    if (current?.kind === 'artifact') {
-      checkCore(org, { explicit: false });
-      recordInstall(io.home, { org, version: current.current, kind: 'artifact' });
+  // setup (unlike forwarded commands) ignores the recorded workspace and shell defaults.
+  const ws = o.ws ?? path.join(org, 'dodd');
+  const link = path.join(org, 'dodd-core');
+  // Never hold the shared lock while waiting for a terminal, or create an org on cancellation.
+  const installing = !fs.existsSync(link);
+  if (installing && !o.yes && !(await ask(io, `Install the Dodd core into ${org}?`, true))) throw new CliError('Setup cancelled.');
+  const entry = await withInstallLock(org, ws, async (install) => {
+    if (fs.existsSync(link)) {
+      say(`The Dodd core is already installed in ${org}; use \`dodd update\` to change its version.`);
+      // Record it (again) when it is a verified release install, so forwarding finds it.
+      const current = readOwnedJson(path.join(org, 'versions', 'state.json'), 'the versions state')?.repos?.['dodd-core'];
+      if (current?.kind === 'artifact') {
+        checkCore(org, { explicit: false });
+        recordInstall(io.home, { org, version: current.current, kind: 'artifact' });
+      }
+    } else {
+      if (!installing) throw new CliError(`${link} changed during setup. Run setup again.`);
+      const r = await install({ tag: o.tag, from: o.from ? path.resolve(o.from) : null, installedBy: `${PKG.name}@${PKG.version}`, log: say, ...io.fetchOpts });
+      recordInstall(io.home, { org, version: r.version, kind: 'artifact' });
+      say(`Installed Dodd core ${r.version} in ${org}.`);
     }
-  } else {
-    if (!o.yes && !(await ask(io, `Install the Dodd core into ${org}?`, true))) throw new CliError('Setup cancelled.');
-    const r = await installCore({ org, tag: o.tag, from: o.from ? path.resolve(o.from) : null, installedBy: `${PKG.name}@${PKG.version}`, log: say, ...io.fetchOpts });
-    recordInstall(io.home, { org, version: r.version, kind: 'artifact' });
-    say(`Installed Dodd core ${r.version} in ${org}.`);
-  }
-  const entry = checkCore(org, { explicit: !!o.org });
+    return checkCore(org, { explicit: !!o.org });
+  });
+  // Core setup may install packs (taking this same lock) or launch a long-running dashboard.
   if (!coreHasSetup(org)) {
     say(`This core has no setup step yet, so the workspace was not created. Run \`dodd setup --org ${JSON.stringify(org)}\` again after updating the core, or follow https://github.com/${CORE_REPO}/blob/main/docs/setup.md.`);
     return EXIT_NO_CORE_SETUP;

@@ -1,8 +1,9 @@
 // Keeps the copies of core code in step with the core (Dodd-Zone/dodd), pinned at
-// tag v0.61.0 (0c1788c; CI checks out exactly that commit):
+// 2075784 (CI checks out exactly that commit):
 //   - src/verify/fetch.mjs is ops/scripts/lib/release-fetch.mjs with one line changed:
 //     its locks import points at the CLI's own copy;
 //   - src/locks.mjs is packages/core-lib/src/locks.mjs, byte for byte;
+//   - src/update-journal.mjs uses the core's journal reader and discovery rules;
 //   - every block of src/verify/release-artifact.mjs (a subset) is in the core's file;
 //   - both copies give the same result for every shared fixture.
 // Point DODD_CORE_DIR at a core checkout to run it.
@@ -56,6 +57,15 @@ test('fetch.mjs is the core\'s release-fetch.mjs except for the locks import lin
 const coreLocks = coreDir ? path.join(coreDir, 'packages', 'core-lib', 'src', 'locks.mjs') : null;
 test('locks.mjs is the core\'s core-lib locks.mjs, byte for byte', { skip: !(coreLocks && fs.existsSync(coreLocks)) && 'the core checkout has no packages/core-lib/src/locks.mjs' }, () => {
   assert.equal(lf(own('../src/locks.mjs')), lf(fs.readFileSync(coreLocks, 'utf8')));
+});
+
+test('setup journal discovery and validation match the pinned core', { skip: !has('update-transaction.mjs') }, () => {
+  const core = lf(fs.readFileSync(coreFile('update-transaction.mjs'), 'utf8'));
+  const ours = lf(own('../src/update-journal.mjs')).split('const markerFile')[0];
+  const copied = blocks(ours, 'export const TXN_SCHEMA');
+  assert.ok(copied.some((b) => b.includes('function pendingTransaction')));
+  assert.ok(copied.some((b) => b.includes('function journalProblem')));
+  for (const b of copied) assert.ok(core.includes(b), b.split('\n')[0]);
 });
 
 const outcome = (fn) => {
