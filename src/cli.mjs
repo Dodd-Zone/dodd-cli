@@ -170,13 +170,13 @@ export async function setup(argv, io, orgFromMain = null) {
   // The handover contract with the core's setup action (core PR 8).
   say('Handing over to the core setup.');
   return runNode(entry, ['setup', '--org', org, ...(o.yes ? ['--yes'] : []), ...o.pass], {
-    env: { ...process.env, DODD_SETUP_INSTALLED_BY: `${PKG.name}@${PKG.version}` },
+    env: { ...forwardEnv(process.env, org, null), DODD_SETUP_INSTALLED_BY: `${PKG.name}@${PKG.version}` },
   });
 }
 
 /**
- * The environment of a forwarded command. The core prefers DODD_HOME (and the old
- * JARVIS_HOME) to its own workspace lookup and DODD_CORE to its own folder, so values
+ * The environment of a forwarded command. Older cores (including v0.61.1) also
+ * honor JARVIS_HOME. Strip it even when no workspace is selected. Otherwise values
  * left in the shell (start.bat and the core's own child processes set them) would point
  * the command at another org. They are removed (on Windows in any letter case) and set
  * to this org's: DODD_CORE to <org>/dodd-core, DODD_HOME to the workspace when there is

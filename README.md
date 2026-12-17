@@ -123,9 +123,11 @@ the top of a drive) is never run on its own.
 
 The command runs on that org's core (`DODD_CORE`) and workspace (`DODD_HOME`): the
 folder you are in when it is a workspace inside the org (such as the staging workspace
-`<org>/dev/dodd`), else the workspace recorded for the org, else `<org>/dodd`. Values of
-`DODD_HOME`, `JARVIS_HOME` and `DODD_CORE` left in your shell are replaced, so `--org`
-wins over them; a `--ws` you type still wins inside the core.
+`<org>/dev/dodd`), else the workspace recorded for the org, else `<org>/dodd`. The CLI recognizes a workspace by
+`dodd.config.yaml`. Migrate any `jarvis.config.yaml` before upgrading. Setup and
+forwarding clear inherited `DODD_HOME` and `DODD_CORE` before setting the selected
+paths. They also clear `JARVIS_HOME` because older cores such as v0.61.1 still
+honor it. A `--ws` you type still wins inside the core.
 
 Before it runs an installed release, `dodd` checks that `<org>/dodd-core` points into
 `<org>/versions/`, that `versions/state.json` names that version as current, and that
