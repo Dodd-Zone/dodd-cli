@@ -16,6 +16,7 @@ import path from 'node:path';
 import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, linkDestination, sha256File, writeEntries } from './verify/release-artifact.mjs';
 import { fetchRelease } from './verify/fetch.mjs';
 import { acquireLock, pidAlive } from './lock.mjs';
+import { blockingUpdate } from './update-journal.mjs';
 import { pathKey, readOwnedJson, writeAtomic } from './org.mjs';
 
 export const VERSIONS = 'versions';
@@ -23,7 +24,7 @@ export const RECEIPT_SCHEMA = 'dodd.install-receipt/1';
 const win = process.platform === 'win32';
 
 export class InstallError extends Error {
-  /** `code`: exists, unfinished, not-a-link, verify, state. */
+  /** `code`: exists, unfinished, not-a-link, verify, state, txn-pending. */
   constructor(code, message) {
     super(message);
     this.code = code;
@@ -100,28 +101,54 @@ function linkCore(link, target) {
  * `hooks` (afterExtract, afterRename) let tests break the tree between the checks.
  * Returns { dir, version, reused, receipt }. Throws InstallError, FetchError or LockError.
  */
-export async function installCore({ org, log = () => {}, installedBy = null, now = () => new Date(), hooks = {}, ...fetchOpts }) {
+export async function installCore(options) {
+  const { org, workspace = path.join(org, 'dodd') } = options;
+  checkCoreLink(path.join(org, CORE_NAME)); // never create versions/ in a git install
+  return withInstallLock(org, workspace, (install) => install(options));
+}
+
+/** Admit both fresh installs and setup reruns under the same lock as core recovery. */
+export async function withInstallLock(org, workspace, run) {
   const versions = path.join(org, VERSIONS);
-  const link = path.join(org, CORE_NAME);
-  checkCoreLink(link);
-  const stateFile = path.join(versions, 'state.json');
-  const readState = () => {
-    let s;
-    try {
-      s = readOwnedJson(stateFile, 'the versions state');
-    } catch (e) {
-      throw new InstallError('state', e.message);
-    }
-    const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
-    if (s !== null && (!plain(s) || (s.schema !== undefined && s.schema !== 1) || (s.repos !== undefined && !plain(s.repos))
-      || (s.repos?.[CORE_NAME] !== undefined && !plain(s.repos[CORE_NAME])))) {
-      throw new InstallError('state', `${stateFile} is not a versions state this installer knows (schema 1); fix or move it, then run again.`);
-    }
-    return s ?? { repos: {} };
-  };
-  readState(); // refuse early, before downloading anything
   const release = acquireLock(path.join(versions, '.install.lock'), `the org ${org}`);
   try {
+    const pending = blockingUpdate(workspace, versions);
+    if (pending) {
+      const { id, state, workspace: ws } = pending;
+      // A Windows crash can leave the junction missing. Derive the old release path
+      // from its validated version, never from an arbitrary path in a journal.
+      const version = pending.from?.repos.find((r) => r.role === 'core')?.version;
+      const link = path.join(org, CORE_NAME);
+      const core = !fs.existsSync(link) && version ? path.join(versions, `${CORE_NAME}@${version}`) : link;
+      const script = path.join(core, 'ops', 'scripts', 'upgrade.mjs');
+      const next = state === 'invalid' ? `Check the journal (${pending.code}) before retrying.` : 'Repeat with --yes to recover.';
+      const fallback = fs.existsSync(script) ? '' : ' If the link is missing, use recover.cmd or recover.sh in the transaction folder.';
+      throw new InstallError('txn-pending', `Update ${id} is ${state}. Before setup, preview recovery with node "${script}" --recover --ws "${ws}". ${next}${fallback}`);
+    }
+    return await run(install);
+  } finally {
+    release();
+  }
+
+  async function install({ log = () => {}, installedBy = null, now = () => new Date(), hooks = {}, ...fetchOpts }) {
+    const link = path.join(org, CORE_NAME);
+    checkCoreLink(link);
+    const stateFile = path.join(versions, 'state.json');
+    const readState = () => {
+      let s;
+      try {
+        s = readOwnedJson(stateFile, 'the versions state');
+      } catch (e) {
+        throw new InstallError('state', e.message);
+      }
+      const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+      if (s !== null && (!plain(s) || (s.schema !== undefined && s.schema !== 1) || (s.repos !== undefined && !plain(s.repos))
+        || (s.repos?.[CORE_NAME] !== undefined && !plain(s.repos[CORE_NAME])))) {
+        throw new InstallError('state', `${stateFile} is not a versions state this installer knows (schema 1); fix or move it, then run again.`);
+      }
+      return s ?? { repos: {} };
+    };
+    readState(); // refuse early, before downloading anything
     log(fetchOpts.from ? `Reading the release from ${fetchOpts.from}` : `Looking up ${fetchOpts.tag ?? 'the latest release'} of ${CORE_REPO}`);
     const got = await fetchRelease({ ...fetchOpts, repo: CORE_REPO, name: CORE_NAME, cacheDir: path.join(versions, 'cache'), now });
     const { version } = got.receipt;
@@ -186,7 +213,5 @@ export async function installCore({ org, log = () => {}, installedBy = null, now
     linkCore(link, dir);
     log(`${link} -> ${path.relative(org, dir)}`);
     return { dir, version, reused, receipt };
-  } finally {
-    release();
   }
 }

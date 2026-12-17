@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { EXIT_NO_CORE_SETUP, forwardEnv, parseSetup, takeOrg } from '../src/cli.mjs';
 import { classifyOrg, readInstalls, recordInstall, resolveOrg } from '../src/org.mjs';
 import { FAKE_DODD_MJS, coreFiles, makeRelease, tmpDir } from './helpers/release.mjs';
@@ -48,6 +48,8 @@ test('--org is taken out of the forwarded arguments, also as --org=, never after
   assert.deepEqual(parseSetup(['--yes', '--from', 'D:\\dl', '--tag', 'v0.61.0', '--no-start']),
     { org: null, yes: true, tag: 'v0.61.0', from: 'D:\\dl', pass: ['--no-start'] });
   assert.throws(() => parseSetup(['--tag', 'latest']), /not a v<X.Y.Z> tag/);
+  assert.throws(() => parseSetup(['--ws', 'one', '--ws', 'two']), /one workspace/);
+  assert.equal(parseSetup(['--', '--ws', 'one']).ws, undefined);
 });
 
 test('the org comes from --org, then the recorded org holding the cwd, then the recorded default', (t) => {
@@ -267,6 +269,119 @@ test('dodd --org X setup is setup; --org twice is refused', (t) => {
   fs.rmSync(path.join(home, '.dodd'), { recursive: true });
   assert.equal(dodd(['setup', '--yes', '--org', org], { home }).code, 0);
   assert.equal(readInstalls(home).default, org);
+});
+
+test('setup checks the target journal under the install lock before reuse or a fresh install', (t) => {
+  const home = fs.realpathSync.native(tmpDir('admission'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const org = path.join(home, 'test org');
+  const ws = path.join(org, 'team space');
+  const versions = path.join(org, 'versions');
+  const out = path.join(home, 'calls.jsonl');
+  const rel = makeRelease(path.join(home, 'downloads'));
+  const run = (...args) => dodd(['setup', '--yes', '--org', org, '--from', rel.dir, ...args], { home, out });
+  const target = () => run('--ws', path.relative(home, ws));
+  const txn = path.join(ws, '.dodd', 'updates', 'txn');
+  const put = (id, text) => {
+    fs.mkdirSync(path.join(txn, id), { recursive: true });
+    fs.writeFileSync(path.join(txn, id, 'journal.json'), text);
+  };
+  const journal = (id, state) => put(id, JSON.stringify({
+    schema: 'dodd.update-txn/1', id, state, pid: 42, root: versions, from: { lock: { present: false }, repos: [] }, to: null,
+  }));
+  journal('b', 'verified');
+  journal('a', 'committed');
+  fs.mkdirSync(path.join(txn, 'empty'));
+  const first = target();
+  assert.equal(first.code, 1);
+  assert.match(first.stderr, /b is verified/);
+  assert.ok(first.stderr.includes(`upgrade.mjs" --recover --ws "${ws}"`), first.stderr);
+  assert.deepEqual(fs.readdirSync(versions).filter((n) => n !== 'old'), []);
+  assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
+  assert.equal(fs.existsSync(path.join(home, '.dodd', 'installs.json')), false);
+
+  // A different workspace without a shared-root marker does not block default setup.
+  assert.equal(run().code, 0);
+  const lock = path.join(versions, '.install.lock');
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, by: 'dodd-core' }));
+  assert.match(target().stderr, /in use by another dodd run/);
+  assert.equal(JSON.parse(fs.readFileSync(lock)).pid, process.pid);
+  fs.unlinkSync(lock);
+
+  const link = path.join(org, 'dodd-core');
+  const selection = path.join(ws, '.dodd', 'updates', 'selections', 'current.json');
+  fs.mkdirSync(path.dirname(selection));
+  fs.writeFileSync(selection, 'preserve');
+  const snapshot = () => [
+    fs.readlinkSync(link), fs.readFileSync(path.join(versions, 'state.json')),
+    fs.readFileSync(path.join(link, '.dodd-release-receipt.json')), fs.readFileSync(selection),
+    fs.readFileSync(path.join(home, '.dodd', 'installs.json')), calls(out),
+  ];
+  const before = snapshot();
+  assert.match(target().stderr, /b is verified/);
+  journal('b', 'rollback-incomplete');
+  assert.match(target().stderr, /rollback-incomplete/);
+  const marker = path.join(versions, 'update.pending');
+  fs.writeFileSync(marker, JSON.stringify({ workspace: ws, journal: 'b' }));
+  assert.ok(run().stderr.includes(ws));
+  for (const broken of ['{', '{"state":"committed"}', '{"schema":"dodd.update-txn/1","state":"committed"}']) {
+    put('b', broken);
+    assert.match(target().stderr, /b is invalid/);
+    assert.match(run().stderr, /b is unfinished/);
+  }
+
+  // The shared marker also protects distinct workspaces whose spellings differ only in case.
+  const caseSibling = path.join(org, 'Team Space');
+  if (!fs.existsSync(caseSibling)) {
+    fs.mkdirSync(caseSibling);
+    journal('b', 'rollback-incomplete');
+    const blocked = run('--ws', caseSibling);
+    assert.equal(blocked.code, 1);
+    assert.match(blocked.stderr, /b is unfinished/);
+    assert.ok(blocked.stderr.includes(ws));
+  }
+  assert.deepEqual(snapshot(), before);
+  assert.equal(fs.existsSync(lock), false);
+
+  journal('b', 'rolled-back');
+  journal('c', 'abandoned');
+  assert.equal(target().code, 0);
+  assert.equal(run().code, 0, 'finished marker no longer blocks other workspaces');
+  fs.renameSync(path.join(ws, '.dodd'), path.join(ws, '.jarvis'));
+  fs.writeFileSync(path.join(ws, '.jarvis', 'updates', 'txn', 'b', 'journal.json'), '{');
+  assert.equal(target().code, 0, 'the transaction store has no .jarvis fallback');
+});
+
+test('a verified core transaction blocks setup until core recovery restores the link', {
+  skip: !process.env.DODD_CORE_DIR && 'set DODD_CORE_DIR to run core recovery',
+}, async (t) => {
+  const core = await import(pathToFileURL(path.resolve(process.env.DODD_CORE_DIR, 'ops/scripts/lib/update-transaction.mjs')));
+  const home = fs.realpathSync.native(tmpDir('recovery'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const org = path.join(home, 'org');
+  const workspace = path.join(org, 'dodd');
+  const root = path.join(org, 'versions');
+  const link = path.join(org, 'dodd-core');
+  const rel = makeRelease(path.join(home, 'downloads'));
+  const dir = path.join(root, `dodd-core@${rel.version}`);
+  const run = () => dodd(['setup', '--yes', '--org', org, '--from', rel.dir], { home });
+  assert.equal(run().code, 0);
+  const repos = [{ role: 'core', name: 'dodd-core', link, dir, version: rel.version }];
+  // Same driver and birth for begin and recovery, without enumerating OS processes.
+  const opts = { workspace, root, snapshot: () => new Map([[process.pid, { birth: 'fixture' }]]) };
+  const { txn } = core.begin({ ...opts, from: { repos } });
+  core.advance(txn, 'prepared', { to: { repos } });
+  for (const state of ['switching', 'switched', 'migrated', 'verified']) core.advance(txn, state);
+  assert.match(run().stderr, /verified/);
+  fs.unlinkSync(link);
+  const blocked = run();
+  assert.equal(blocked.code, 1);
+  assert.ok(blocked.stderr.includes(path.join(dir, 'ops', 'scripts', 'upgrade.mjs')), blocked.stderr);
+  assert.equal(fs.existsSync(link), false);
+  const recovered = core.recover(opts);
+  assert.equal(recovered.action, 'rolled-back', recovered.message);
+  assert.equal(fs.realpathSync.native(link), fs.realpathSync.native(dir));
+  assert.equal(run().code, 0);
 });
 
 test('rehearsal: setup --yes --from <folder> installs, records and hands over; commands forward', (t) => {
