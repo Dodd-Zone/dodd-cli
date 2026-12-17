@@ -1,6 +1,6 @@
 {
   "name": "@dodd-zone/dodd",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Install and run Dodd, a local operations center for AI-assisted work: downloads and verifies the core release, then hands over to its setup.",
   "license": "MIT",
   "type": "module",

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.1
+
 - `publish.yml` now publishes only to npmjs, with provenance.
 - The verifier is the core's `release-fetch.mjs` at `v0.61.0` (it adds `listReleases` and
   `verifyCached`). CI checks the verifier, locks and journal reader against core `2075784`.
