@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="416" height="488" viewBox="0 0 416 488" role="img" aria-labelledby="title desc">
+  <title id="title">From command to workspace</title>
+  <desc id="desc">Install a core release, create a local workspace and launch the dashboard.</desc>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#05090a" stroke-opacity=".065"/>
+    </pattern>
+  </defs>
+  <rect x=".5" y=".5" width="415" height="487" rx="12" fill="#f6f8f7" stroke="#d5dcda"/>
+  <rect x="1" y="1" width="414" height="486" rx="11" fill="url(#grid)"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="24" y="38" fill="#111a19" font-size="25" font-weight="700">From command to workspace</text>
+    <g>
+      <g fill="none" stroke="#8a9593" stroke-width="2"><path d="M208 186v20"/></g>
+      <rect x="20" y="65" width="376" height="121" rx="8" fill="#ffffff" stroke="#d5dcda"/>
+      <text x="38" y="97" fill="#111a19" font-size="22" font-weight="650">Run setup</text>
+      <text x="38" y="125" fill="#465653" font-size="19">Use npm with Node.js 24+</text>
+      <text x="38" y="148" fill="#465653" font-size="19">Choose the install folder</text>
+    </g>
+    <g>
+      <g fill="none" stroke="#8a9593" stroke-width="2"><path d="M208 327v20"/></g>
+      <rect x="20" y="206" width="376" height="121" rx="8" fill="#ffffff" stroke="#d5dcda"/>
+      <text x="38" y="238" fill="#111a19" font-size="22" font-weight="650">Verify the core release</text>
+      <text x="38" y="266" fill="#465653" font-size="19">Check tag and file hashes</text>
+      <text x="38" y="289" fill="#465653" font-size="19">Check attestation when available</text>
+    </g>
+    <g>
+
+      <rect x="20" y="347" width="376" height="121" rx="8" fill="#ffffff" stroke="#d5dcda"/>
+      <text x="38" y="379" fill="#111a19" font-size="22" font-weight="650">Create a workspace</text>
+      <text x="38" y="407" fill="#465653" font-size="19">Choose agent integrations</text>
+      <text x="38" y="430" fill="#465653" font-size="19">Start the dashboard by default</text>
+    </g>
+  </g>
+</svg>
