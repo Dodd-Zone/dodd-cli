@@ -3,11 +3,13 @@
 ## Unreleased
 
 - Only `dodd.config.yaml` marks a workspace; a folder with just the old
-  `jarvis.config.yaml` is no longer selected. Migrate it before upgrading.
+  `jarvis.config.yaml` is no longer selected; rename it by hand.
 - `dodd setup` and forwarded commands clear inherited `DODD_HOME`, `DODD_CORE` and
   `JARVIS_HOME` before setting the chosen org's paths, so a stale shell value cannot
   point an older core (such as v0.61.1, which still honors `JARVIS_HOME`) at another
   workspace.
+- CI runs lint and tests on Linux and Windows only; macOS stays in the weekly
+  `install-smoke.yml` run.
 
 ## 0.1.1
 
