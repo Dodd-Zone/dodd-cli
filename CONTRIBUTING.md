@@ -26,6 +26,14 @@ For this package:
 
 1. Merge `stage` into `main` with the version in `package.json` and the changelog set.
 2. Tag `main` as `v<version>` and publish a GitHub release for it.
-3. The `publish` workflow tests the tag and runs `npm publish --provenance` through
-   npm trusted publishing, after the `npm` environment's approval. No npm token exists
-   or is needed. npmjs is published only this way, from the tag push or the release.
+3. Publishing the release starts the `publish` workflow (the tag push alone does not).
+   It tests the tag and runs `npm publish --provenance` through npm trusted publishing,
+   after the `npm` environment's approval. No npm token exists or is needed. npmjs is
+   published only this way. A pre-release version goes to `next`; a version older than
+   the current `latest` (a backport) goes to `backport` (`backport-next` for an older
+   pre-release), so `latest` and `next` never move back. The tag is chosen after the
+   approval, right before publishing.
+4. Publish releases by hand or with your own `gh`: a release created with the workflow's
+   `GITHUB_TOKEN` starts no workflow, and a tag pushed without a release publishes nothing.
+   npm can take a few minutes to show a new version; the publish run waits for it, so
+   approve the next release only after the previous publish run is green.

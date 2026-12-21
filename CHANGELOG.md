@@ -10,6 +10,13 @@
   workspace.
 - CI runs lint and tests on Linux and Windows only; macOS stays in the weekly
   `install-smoke.yml` run.
+- `publish.yml` runs once per release, when the GitHub release is published; the tag
+  push no longer starts a second run. For 0.1.1 the release run did not yet see the
+  version the tag-push run had just published, and queued a duplicate publish.
+- A version older than the current `latest` (or `next`) is published under `backport`
+  (`backport-next`) instead of moving the tag back. The tag is chosen after the approval,
+  right before publishing, and the run then waits until npm shows the new version.
+- `publish.yml` and `install-smoke.yml` use Node 26.
 
 ## 0.1.1
 
