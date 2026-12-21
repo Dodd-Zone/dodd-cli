@@ -35,5 +35,5 @@ For this package:
    approval, right before publishing.
 4. Publish releases by hand or with your own `gh`: a release created with the workflow's
    `GITHUB_TOKEN` starts no workflow, and a tag pushed without a release publishes nothing.
-   npm can take a few minutes to show a new version, so approve the next release only
-   after the previous one appears on npm.
+   npm can take a few minutes to show a new version; the publish run waits for it, so
+   approve the next release only after the previous publish run is green.

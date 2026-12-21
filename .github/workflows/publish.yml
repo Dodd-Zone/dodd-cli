@@ -49,7 +49,9 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           NAME=$(node -p "require('./package.json').name")
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo "::error::$TAG is not a v<X.Y.Z> tag"; exit 1; fi
+          if [[ "$TAG" != v* ]] || ! node --input-type=module -e "import { isVersion } from './scripts/dist-tag.mjs'; process.exit(isVersion(process.argv[1]) ? 0 : 1)" "${TAG#v}"; then
+            echo "::error::$TAG is not a v<X.Y.Z> semver tag"; exit 1
+          fi
           if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
           SHA=$(git rev-parse HEAD)
           if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$SHA" ]; then echo "::error::the checked-out commit is not tag $TAG"; exit 1; fi
@@ -86,8 +88,9 @@ jobs:
       - name: Choose the dist-tag and publish
         # The dist-tag is chosen here, after the environment approval and right before
         # `npm publish`, so a run approved late cannot move `latest` back past a newer
-        # release published while it waited. npm can take a few minutes to show a fresh
-        # publish, so approve a release only after the previous one appears on npm.
+        # release published while it waited. After publishing, the step waits until npm
+        # serves the new version and its tag, so the next run cannot read stale tags once
+        # this run is green: approve a release only after the previous publish run is green.
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -99,11 +102,26 @@ jobs:
             echo "$NAME@$VERSION is already on npm; nothing to publish."
             exit 0
           fi
-          # Only a 404 (never published) means no tags; any other npm failure stops the run,
-          # so a network error cannot skip the downgrade check.
-          if ! CURRENT_TAGS=$(npm view "$NAME" dist-tags --json 2>"$RUNNER_TEMP/npm-view.err"); then
-            if grep -q E404 "$RUNNER_TEMP/npm-view.err"; then CURRENT_TAGS='{}'; else cat "$RUNNER_TEMP/npm-view.err"; exit 1; fi
+          # Only a package-level 404 (never published) means no tags. Any other npm failure,
+          # including a 404 for a version a tag points to, stops the run, so neither a
+          # network error nor a corrupt tag can skip the downgrade check.
+          if ! CURRENT_TAGS=$(npm view "$NAME" dist-tags --json --prefer-online 2>"$RUNNER_TEMP/npm-view.err"); then
+            if grep -q E404 "$RUNNER_TEMP/npm-view.err" && ! grep -q "No match found for version" "$RUNNER_TEMP/npm-view.err"; then
+              CURRENT_TAGS='{}'
+            else
+              cat "$RUNNER_TEMP/npm-view.err"; exit 1
+            fi
           fi
           DIST_TAG=$(node scripts/dist-tag.mjs "$VERSION" "$CURRENT_TAGS")
           echo "Publishing $NAME@$VERSION under dist-tag $DIST_TAG (current: $(tr -d ' \n' <<<"$CURRENT_TAGS"))"
           npm publish --provenance --access public --tag "$DIST_TAG"
+          # Wait (up to 10 minutes) until the registry serves the version and the tag.
+          for _ in $(seq 1 40); do
+            if [ "$(npm view "$NAME" "dist-tags.$DIST_TAG" --prefer-online 2>/dev/null || true)" = "$VERSION" ]; then
+              echo "$NAME@$VERSION is on npm under $DIST_TAG."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$NAME@$VERSION was published but npm did not show it under $DIST_TAG within 10 minutes; check before approving another release"
+          exit 1
