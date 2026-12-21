@@ -4,16 +4,17 @@ name: publish
 # (repo Dodd-Zone/dodd-cli, file publish.yml, environment npm) through GitHub's OIDC
 # token, so there is no NPM_TOKEN secret, and the package gets a provenance statement.
 #
-# Runs on a v* tag push or a published release (both can fire for one release: the
-# second run skips an already published version). Guards, in order:
+# Runs once per release, when the GitHub release is published (a tag push alone does
+# not publish). Guards, in order:
 # - the tag equals package.json's version, and its commit is on main;
 # - lint and tests pass, in a job that cannot mint an OIDC token;
 # - the npmjs publish job runs in the `npm` environment (a required reviewer and a v*
 #   rule, set by the owner), and only it has id-token: write.
-# A version with a pre-release part (1.2.0-rc.1) is published under the `next` tag.
+# A version with a pre-release part (1.2.0-rc.1) is published under the `next` tag. A
+# version older than what that tag points to now (a backport such as 0.1.2 after 0.2.0)
+# is published under `backport`, so `latest` and `next` never move back
+# (scripts/dist-tag.mjs).
 on:
-  push:
-    tags: ['v*']
   release:
     types: [published]
 
@@ -39,7 +40,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
       - name: Check the tag, the version and the branch
         id: check
@@ -53,7 +54,14 @@ jobs:
           SHA=$(git rev-parse HEAD)
           if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$SHA" ]; then echo "::error::the checked-out commit is not tag $TAG"; exit 1; fi
           if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then echo "::error::$TAG ($SHA) is not on main"; exit 1; fi
-          case "$VERSION" in *-*) echo "dist-tag=next" >> "$GITHUB_OUTPUT" ;; *) echo "dist-tag=latest" >> "$GITHUB_OUTPUT" ;; esac
+          # Only a 404 (never published) means no tags; any other npm failure stops the run,
+          # so a network error cannot skip the downgrade check.
+          if ! CURRENT_TAGS=$(npm view "$NAME" dist-tags --json 2>"$RUNNER_TEMP/npm-view.err"); then
+            if grep -q E404 "$RUNNER_TEMP/npm-view.err"; then CURRENT_TAGS='{}'; else cat "$RUNNER_TEMP/npm-view.err"; exit 1; fi
+          fi
+          DIST_TAG=$(node scripts/dist-tag.mjs "$VERSION" "$CURRENT_TAGS")
+          echo "Publishing $NAME@$VERSION under dist-tag $DIST_TAG (current: $CURRENT_TAGS)"
+          echo "dist-tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "$NAME@$VERSION is already on npm; nothing to publish."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -75,7 +83,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: Check npm
