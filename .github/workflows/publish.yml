@@ -12,14 +12,15 @@ name: publish
 #   rule, set by the owner), and only it has id-token: write.
 # A version with a pre-release part (1.2.0-rc.1) is published under the `next` tag. A
 # version older than what that tag points to now (a backport such as 0.1.2 after 0.2.0)
-# is published under `backport`, so `latest` and `next` never move back
-# (scripts/dist-tag.mjs).
+# is published under `backport` (`backport-next` for a pre-release), so `latest` and
+# `next` never move back. The publish job chooses the tag after approval, right before
+# publishing (scripts/dist-tag.mjs).
 on:
   release:
     types: [published]
 
 concurrency:
-  group: publish-${{ github.event.release.tag_name || github.ref_name }}
+  group: publish-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 permissions: {}
@@ -32,7 +33,6 @@ jobs:
       contents: read
     outputs:
       skip: ${{ steps.check.outputs.skip }}
-      dist-tag: ${{ steps.check.outputs.dist-tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +45,7 @@ jobs:
       - name: Check the tag, the version and the branch
         id: check
         env:
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           NAME=$(node -p "require('./package.json').name")
@@ -54,14 +54,6 @@ jobs:
           SHA=$(git rev-parse HEAD)
           if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$SHA" ]; then echo "::error::the checked-out commit is not tag $TAG"; exit 1; fi
           if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then echo "::error::$TAG ($SHA) is not on main"; exit 1; fi
-          # Only a 404 (never published) means no tags; any other npm failure stops the run,
-          # so a network error cannot skip the downgrade check.
-          if ! CURRENT_TAGS=$(npm view "$NAME" dist-tags --json 2>"$RUNNER_TEMP/npm-view.err"); then
-            if grep -q E404 "$RUNNER_TEMP/npm-view.err"; then CURRENT_TAGS='{}'; else cat "$RUNNER_TEMP/npm-view.err"; exit 1; fi
-          fi
-          DIST_TAG=$(node scripts/dist-tag.mjs "$VERSION" "$CURRENT_TAGS")
-          echo "Publishing $NAME@$VERSION under dist-tag $DIST_TAG (current: $CURRENT_TAGS)"
-          echo "dist-tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "$NAME@$VERSION is already on npm; nothing to publish."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -91,7 +83,27 @@ jobs:
         run: |
           node -e "const [a,b,c]=process.argv[1].split('.').map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" \
             || { echo "::error::npm $(npm --version) is older than 11.5.1"; exit 1; }
-      - name: Publish
+      - name: Choose the dist-tag and publish
+        # The dist-tag is chosen here, after the environment approval and right before
+        # `npm publish`, so a run approved late cannot move `latest` back past a newer
+        # release published while it waited. npm can take a few minutes to show a fresh
+        # publish, so approve a release only after the previous one appears on npm.
         env:
-          DIST_TAG: ${{ needs.check.outputs.dist-tag }}
-        run: npm publish --provenance --access public --tag "$DIST_TAG"
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          NAME=$(node -p "require('./package.json').name")
+          if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm; nothing to publish."
+            exit 0
+          fi
+          # Only a 404 (never published) means no tags; any other npm failure stops the run,
+          # so a network error cannot skip the downgrade check.
+          if ! CURRENT_TAGS=$(npm view "$NAME" dist-tags --json 2>"$RUNNER_TEMP/npm-view.err"); then
+            if grep -q E404 "$RUNNER_TEMP/npm-view.err"; then CURRENT_TAGS='{}'; else cat "$RUNNER_TEMP/npm-view.err"; exit 1; fi
+          fi
+          DIST_TAG=$(node scripts/dist-tag.mjs "$VERSION" "$CURRENT_TAGS")
+          echo "Publishing $NAME@$VERSION under dist-tag $DIST_TAG (current: $(tr -d ' \n' <<<"$CURRENT_TAGS"))"
+          npm publish --provenance --access public --tag "$DIST_TAG"

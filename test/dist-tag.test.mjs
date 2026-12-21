@@ -24,10 +24,17 @@ test('a release goes to latest, a pre-release to next', () => {
   assert.equal(chooseDistTag('0.2.0-rc.2', { latest: '0.1.1', next: '0.2.0-rc.1' }), 'next');
 });
 
-test('the first publish and a missing tag use the normal tag', () => {
+test('the first publish and a missing next tag use the normal tag', () => {
   assert.equal(chooseDistTag('0.1.0', {}), 'latest');
-  assert.equal(chooseDistTag('0.1.0'), 'latest');
   assert.equal(chooseDistTag('0.3.0-rc.1', { latest: '0.2.0' }), 'next');
+});
+
+test('a bad registry answer stops the run', () => {
+  assert.throws(() => chooseDistTag('0.1.0'), /must be an object/);
+  assert.throws(() => chooseDistTag('0.1.0', []), /must be an object/);
+  assert.throws(() => chooseDistTag('0.1.0', { next: '0.1.0-rc.1' }), /without latest/);
+  assert.throws(() => chooseDistTag('0.1.0', { latest: 'garbage' }), /not a version/);
+  assert.throws(() => chooseDistTag('0.1.0-rc.1', { latest: '0.0.9', next: '' }), /not a version/);
 });
 
 test('republishing the current version keeps the tag', () => {
@@ -36,11 +43,14 @@ test('republishing the current version keeps the tag', () => {
 
 test('an older version never moves latest or next back', () => {
   assert.equal(chooseDistTag('0.1.2', { latest: '0.2.0' }), 'backport');
-  assert.equal(chooseDistTag('0.2.0-rc.1', { latest: '0.2.0', next: '0.2.0-rc.2' }), 'backport');
-  assert.equal(chooseDistTag('0.1.0-rc.1', { next: '0.1.0-rc-2' }), 'backport');
+  assert.equal(chooseDistTag('0.2.0-rc.1', { latest: '0.2.0', next: '0.2.0-rc.2' }), 'backport-next');
+  assert.equal(chooseDistTag('0.1.0-rc.1', { latest: '0.0.9', next: '0.1.0-rc-2' }), 'backport-next');
 });
 
 test('a malformed version is refused', () => {
   assert.throws(() => chooseDistTag('v0.2.0', {}), /not an X\.Y\.Z version/);
   assert.throws(() => chooseDistTag('0.2', {}), /not an X\.Y\.Z version/);
+  for (const bad of ['01.2.3', '1.0.0-01', '1.0.0-rc..1', '1.0.0-']) {
+    assert.throws(() => chooseDistTag(bad, {}), /not an X\.Y\.Z version/, bad);
+  }
 });
