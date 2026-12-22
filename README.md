@@ -1,10 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/banner-phone-dark.svg">
-  <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-light.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd CLI. Install a core release, create a local workspace and launch the dashboard.">
+  <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd CLI. Install a core release, create a local workspace and launch the dashboard.">
 </picture>
 
 <p>
@@ -80,10 +78,8 @@ Anything else is passed to the core's own setup.
 ## How it works
 
 <picture>
-  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/setup-compact-dark.svg">
-  <source media="(max-width: 640px)" srcset="docs/assets/setup-compact-light.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/setup-dark.svg">
-  <img src="docs/assets/setup-light.svg" width="100%" alt="Install a core release, create a local workspace and launch the dashboard.">
+  <source media="(max-width: 640px)" srcset="docs/assets/setup-compact-dark.svg">
+  <img src="docs/assets/setup-dark.svg" width="100%" alt="Install a core release, create a local workspace and launch the dashboard.">
 </picture>
 
 ## What `dodd setup` does
