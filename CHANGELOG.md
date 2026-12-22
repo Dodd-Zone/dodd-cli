@@ -2,10 +2,15 @@
 
 ## Unreleased
 
+## 0.2.0
+
+- **If your workspace still uses the old Jarvis names, rename them before you update.** With
+  the dashboard stopped, rename `jarvis.config.yaml` to `dodd.config.yaml`, `.jarvis/` to
+  `.dodd/`, `jarvis.module.yaml` to `dodd.module.yaml` and `JARVIS_*` settings to `DODD_*`.
+  A folder with only `jarvis.config.yaml` is no longer selected: commands use the org's
+  other workspace if there is one, or stop with `workspace-required`.
 - The README has a new banner with the green and platinum logo, and a version of it for
   phones. Its pictures are dark only, like the app.
-- Only `dodd.config.yaml` marks a workspace; a folder with just the old
-  `jarvis.config.yaml` is no longer selected; rename it by hand.
 - `dodd setup` and forwarded commands clear inherited `DODD_HOME`, `DODD_CORE` and
   `JARVIS_HOME` before setting the chosen org's paths, so a stale shell value cannot
   point an older core (such as v0.61.1, which still honors `JARVIS_HOME`) at another
