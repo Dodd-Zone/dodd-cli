@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0
+
 - The README has a new banner with the green and platinum logo, and a version of it for
   phones. Its pictures are dark only, like the app.
 - Only `dodd.config.yaml` marks a workspace; a folder with just the old
