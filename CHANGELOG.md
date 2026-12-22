@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The README has a new banner with the green and platinum logo, and a version of it for
-  phones.
+  phones. Its pictures are dark only, like the app.
 - Only `dodd.config.yaml` marks a workspace; a folder with just the old
   `jarvis.config.yaml` is no longer selected; rename it by hand.
 - `dodd setup` and forwarded commands clear inherited `DODD_HOME`, `DODD_CORE` and
