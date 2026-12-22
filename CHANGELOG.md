@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.2.0
+
+- **If your workspace still uses the old Jarvis names, rename them before you update.** With
+  the dashboard stopped, rename `jarvis.config.yaml` to `dodd.config.yaml`, `.jarvis/` to
+  `.dodd/`, `jarvis.module.yaml` to `dodd.module.yaml` and `JARVIS_*` settings to `DODD_*`.
+  A folder with only `jarvis.config.yaml` is no longer selected: commands use the org's
+  other workspace if there is one, or stop with `workspace-required`.
+- The README has a new banner with the green and platinum logo, and a version of it for
+  phones. Its pictures are dark only, like the app.
+- `dodd setup` and forwarded commands clear inherited `DODD_HOME`, `DODD_CORE` and
+  `JARVIS_HOME` before setting the chosen org's paths, so a stale shell value cannot
+  point an older core (such as v0.61.1, which still honors `JARVIS_HOME`) at another
+  workspace.
+- CI runs lint and tests on Linux and Windows only; macOS stays in the weekly
+  `install-smoke.yml` run.
+- `publish.yml` runs once per release, when the GitHub release is published; the tag
+  push no longer starts a second run. For 0.1.1 the release run did not yet see the
+  version the tag-push run had just published, and queued a duplicate publish.
+- A version older than the current `latest` (or `next`) is published under `backport`
+  (`backport-next`) instead of moving the tag back. The tag is chosen after the approval,
+  right before publishing, and the run then waits until npm shows the new version.
+- `publish.yml` and `install-smoke.yml` use Node 26.
+- `publish.yml` reads the current dist-tags from the registry's dist-tags endpoint instead
+  of `npm view`, whose cached data could let a run started right after another move
+  `latest` back.
+
 ## 0.1.1
 
 - `publish.yml` now publishes only to npmjs, with provenance.

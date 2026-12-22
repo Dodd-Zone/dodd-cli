@@ -126,8 +126,8 @@ export function resolveOrg({ explicit = null, cwd = process.cwd(), home = os.hom
   return null;
 }
 
-/** A workspace folder: it has the config file the core looks for (dodd.config.yaml, or the old jarvis.config.yaml). */
-export const isWorkspace = (dir) => ['dodd.config.yaml', 'jarvis.config.yaml'].some((f) => fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.isFile());
+/** Only a current workspace config participates in automatic selection. */
+export const isWorkspace = (dir) => fs.statSync(path.join(dir, 'dodd.config.yaml'), { throwIfNoEntry: false })?.isFile() ?? false;
 
 /**
  * The workspace a command forwarded to an org's core works on, as the core would pick

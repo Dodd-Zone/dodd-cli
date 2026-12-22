@@ -206,6 +206,8 @@ test('a forwarded command gets the org\'s workspace and core, whatever the shell
   // A folder without the config file is not a workspace.
   fs.mkdirSync(path.join(a, 'dodd'));
   assert.deepEqual(run(['--org', a, 'doctor']), want(null, a));
+  fs.writeFileSync(path.join(a, 'dodd', 'jarvis.config.yaml'), 'schema: 1\n');
+  assert.deepEqual(run(['--org', a, 'doctor']), want(null, a), 'an old config cannot select a workspace');
   const wsA = mkWs(path.join(a, 'dodd'));
   const wsB = mkWs(path.join(b, 'dodd'));
   for (const args of [['--org', a, 'doctor'], ['--org', a, 'rollback', '--yes']]) assert.deepEqual(run(args), want(wsA, a));
@@ -217,6 +219,10 @@ test('a forwarded command gets the org\'s workspace and core, whatever the shell
   assert.deepEqual(run(['start'], { cwd: staging }), want(staging, a));
   const team = mkWs(path.join(a, 'team'));
   assert.deepEqual(run(['update', '--check'], { cwd: team }), want(team, a));
+  const stale = path.join(a, 'stale');
+  fs.mkdirSync(stale);
+  fs.writeFileSync(path.join(stale, 'jarvis.config.yaml'), 'schema: 1\n');
+  assert.deepEqual(run(['--org', a, 'doctor'], { cwd: stale }), want(wsA, a));
   // --org B from inside org A's workspace goes to B.
   assert.deepEqual(run(['--org', b, 'start'], { cwd: wsA }), want(wsB, b));
   // A recorded workspace inside the org wins over <org>/dodd; one outside the org is ignored.
@@ -229,6 +235,8 @@ test('a forwarded command gets the org\'s workspace and core, whatever the shell
   const main = mkWs(path.join(a, 'main-ws'));
   setWs(main);
   assert.deepEqual(run(['--org', a, 'doctor']), want(main, a));
+  setWs(stale);
+  assert.deepEqual(run(['--org', a, 'doctor']), want(wsA, a));
   setWs(other);
   assert.deepEqual(run(['--org', a, 'doctor']), want(wsA, a));
 });
@@ -393,12 +401,19 @@ test('rehearsal: setup --yes --from <folder> installs, records and hands over; c
   const out = path.join(base, 'calls.jsonl');
   const org = path.join(base, 'org');
 
-  const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', org, '--no-start'], { home, out });
+  const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', org, '--no-start'], {
+    home, out, env: { DODD_HOME: home, JARVIS_HOME: home, DODD_CORE: home },
+  });
   assert.equal(r.code, 0, r.stderr + r.stdout);
   assert.match(r.stdout, /Installed Dodd core 0\.61\.0/);
   assert.match(r.stdout, /attestation: not-checked/);
   assert.equal(readInstalls(home).default, org);
   assert.deepEqual(calls(out).map((c) => [c.argv, c.by?.startsWith('@dodd-zone/dodd@')]), [[['setup', '--org', org, '--yes', '--no-start'], true]]);
+
+  const setup = calls(out)[0];
+  assert.equal(setup.home, null);
+  assert.equal(setup.jarvis, null);
+  assert.equal(setup.core, path.join(org, 'dodd-core'));
 
   // Again: the core is there, so it hands over without downloading.
   const again = dodd(['setup', '--yes', '--org', org], { home, out });

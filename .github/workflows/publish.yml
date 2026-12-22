@@ -4,21 +4,23 @@ name: publish
 # (repo Dodd-Zone/dodd-cli, file publish.yml, environment npm) through GitHub's OIDC
 # token, so there is no NPM_TOKEN secret, and the package gets a provenance statement.
 #
-# Runs on a v* tag push or a published release (both can fire for one release: the
-# second run skips an already published version). Guards, in order:
+# Runs once per release, when the GitHub release is published (a tag push alone does
+# not publish). Guards, in order:
 # - the tag equals package.json's version, and its commit is on main;
 # - lint and tests pass, in a job that cannot mint an OIDC token;
 # - the npmjs publish job runs in the `npm` environment (a required reviewer and a v*
 #   rule, set by the owner), and only it has id-token: write.
-# A version with a pre-release part (1.2.0-rc.1) is published under the `next` tag.
+# A version with a pre-release part (1.2.0-rc.1) is published under the `next` tag. A
+# version older than what that tag points to now (a backport such as 0.1.2 after 0.2.0)
+# is published under `backport` (`backport-next` for a pre-release), so `latest` and
+# `next` never move back. The publish job chooses the tag after approval, right before
+# publishing (scripts/dist-tag.mjs), from the registry's dist-tags endpoint.
 on:
-  push:
-    tags: ['v*']
   release:
     types: [published]
 
 concurrency:
-  group: publish-${{ github.event.release.tag_name || github.ref_name }}
+  group: publish-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 permissions: {}
@@ -31,7 +33,6 @@ jobs:
       contents: read
     outputs:
       skip: ${{ steps.check.outputs.skip }}
-      dist-tag: ${{ steps.check.outputs.dist-tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,21 +40,22 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
       - name: Check the tag, the version and the branch
         id: check
         env:
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           NAME=$(node -p "require('./package.json').name")
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo "::error::$TAG is not a v<X.Y.Z> tag"; exit 1; fi
+          if [[ "$TAG" != v* ]] || ! node --input-type=module -e "import { isVersion } from './scripts/dist-tag.mjs'; process.exit(isVersion(process.argv[1]) ? 0 : 1)" -- "${TAG#v}"; then
+            echo "::error::$TAG is not a v<X.Y.Z> semver tag"; exit 1
+          fi
           if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
           SHA=$(git rev-parse HEAD)
           if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$SHA" ]; then echo "::error::the checked-out commit is not tag $TAG"; exit 1; fi
           if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/main; then echo "::error::$TAG ($SHA) is not on main"; exit 1; fi
-          case "$VERSION" in *-*) echo "dist-tag=next" >> "$GITHUB_OUTPUT" ;; *) echo "dist-tag=latest" >> "$GITHUB_OUTPUT" ;; esac
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "$NAME@$VERSION is already on npm; nothing to publish."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -75,7 +77,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: Check npm
@@ -83,7 +85,37 @@ jobs:
         run: |
           node -e "const [a,b,c]=process.argv[1].split('.').map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" \
             || { echo "::error::npm $(npm --version) is older than 11.5.1"; exit 1; }
-      - name: Publish
+      - name: Choose the dist-tag and publish
+        # The dist-tag is chosen here, after the environment approval and right before
+        # `npm publish`, so a run approved late cannot move `latest` back past a newer
+        # release published while it waited. The tags come from the registry's dist-tags
+        # endpoint (`npm view` answers from data up to 5 minutes old). After publishing,
+        # the step waits until that endpoint shows the new tag, so once this run is green
+        # the next one reads it: approve a release only after the previous run is green.
         env:
-          DIST_TAG: ${{ needs.check.outputs.dist-tag }}
-        run: npm publish --provenance --access public --tag "$DIST_TAG"
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          NAME=$(node -p "require('./package.json').name")
+          if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm; nothing to publish."
+            exit 0
+          fi
+          # Only a 404 for the package (never published) reads as no tags. Anything else that
+          # is not a good answer stops the run, so no error can skip the downgrade check.
+          CURRENT_TAGS=$(node scripts/dist-tag.mjs --current "$NAME")
+          DIST_TAG=$(node scripts/dist-tag.mjs "$VERSION" "$CURRENT_TAGS")
+          echo "Publishing $NAME@$VERSION under dist-tag $DIST_TAG (current: $CURRENT_TAGS)"
+          npm publish --provenance --access public --tag "$DIST_TAG"
+          # Wait (up to 10 minutes) until the endpoint the next run reads shows the new tag.
+          END=$((SECONDS + 600))
+          while [ "$SECONDS" -lt "$END" ]; do
+            if node scripts/dist-tag.mjs --shows "$NAME" "$DIST_TAG" "$VERSION"; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$NAME@$VERSION was published but npm did not show it under $DIST_TAG within 10 minutes; check before approving another release"
+          exit 1

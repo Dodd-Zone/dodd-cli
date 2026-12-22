@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="264" viewBox="0 0 1080 264" role="img" aria-labelledby="title desc">
+  <title id="title">From command to workspace</title>
+  <desc id="desc">Install a core release, create a local workspace and launch the dashboard.</desc>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity=".065"/>
+    </pattern>
+  </defs>
+  <rect x=".5" y=".5" width="1079" height="263" rx="12" fill="#05090a" stroke="#30393c"/>
+  <rect x="1" y="1" width="1078" height="262" rx="11" fill="url(#grid)"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="24" y="49" fill="#e8edeb" font-size="32" font-weight="700">From command to workspace</text>
+    <g>
+      <g fill="none" stroke="#747f81" stroke-width="2"><path d="M352 157h24"/></g>
+      <rect x="24" y="80" width="328" height="154" rx="8" fill="#151c1e" stroke="#30393c"/>
+      <text x="42" y="112" fill="#e8edeb" font-size="22" font-weight="650">Run setup</text>
+      <text x="42" y="140" fill="#bbc9c7" font-size="19">Use npm with Node.js 24+</text>
+      <text x="42" y="163" fill="#bbc9c7" font-size="19">Choose the install folder</text>
+    </g>
+    <g>
+      <g fill="none" stroke="#747f81" stroke-width="2"><path d="M704 157h24"/></g>
+      <rect x="376" y="80" width="328" height="154" rx="8" fill="#151c1e" stroke="#30393c"/>
+      <text x="394" y="112" fill="#e8edeb" font-size="22" font-weight="650">Verify the core release</text>
+      <text x="394" y="140" fill="#bbc9c7" font-size="19">Check tag and file hashes</text>
+      <text x="394" y="163" fill="#bbc9c7" font-size="19">Check attestation when available</text>
+    </g>
+    <g>
+
+      <rect x="728" y="80" width="328" height="154" rx="8" fill="#151c1e" stroke="#30393c"/>
+      <text x="746" y="112" fill="#e8edeb" font-size="22" font-weight="650">Create a workspace</text>
+      <text x="746" y="140" fill="#bbc9c7" font-size="19">Choose agent integrations</text>
+      <text x="746" y="163" fill="#bbc9c7" font-size="19">Start the dashboard by default</text>
+    </g>
+  </g>
+</svg>
