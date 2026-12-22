@@ -14,7 +14,7 @@ name: publish
 # version older than what that tag points to now (a backport such as 0.1.2 after 0.2.0)
 # is published under `backport` (`backport-next` for a pre-release), so `latest` and
 # `next` never move back. The publish job chooses the tag after approval, right before
-# publishing (scripts/dist-tag.mjs).
+# publishing (scripts/dist-tag.mjs), from the registry's dist-tags endpoint.
 on:
   release:
     types: [published]
@@ -49,7 +49,7 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           NAME=$(node -p "require('./package.json').name")
-          if [[ "$TAG" != v* ]] || ! node --input-type=module -e "import { isVersion } from './scripts/dist-tag.mjs'; process.exit(isVersion(process.argv[1]) ? 0 : 1)" "${TAG#v}"; then
+          if [[ "$TAG" != v* ]] || ! node --input-type=module -e "import { isVersion } from './scripts/dist-tag.mjs'; process.exit(isVersion(process.argv[1]) ? 0 : 1)" -- "${TAG#v}"; then
             echo "::error::$TAG is not a v<X.Y.Z> semver tag"; exit 1
           fi
           if [ "$TAG" != "v$VERSION" ]; then echo "::error::tag $TAG does not match package.json version $VERSION"; exit 1; fi
@@ -88,9 +88,10 @@ jobs:
       - name: Choose the dist-tag and publish
         # The dist-tag is chosen here, after the environment approval and right before
         # `npm publish`, so a run approved late cannot move `latest` back past a newer
-        # release published while it waited. After publishing, the step waits until npm
-        # serves the new version and its tag, so the next run cannot read stale tags once
-        # this run is green: approve a release only after the previous publish run is green.
+        # release published while it waited. The tags come from the registry's dist-tags
+        # endpoint (`npm view` answers from data up to 5 minutes old). After publishing,
+        # the step waits until that endpoint shows the new tag, so once this run is green
+        # the next one reads it: approve a release only after the previous run is green.
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -102,23 +103,16 @@ jobs:
             echo "$NAME@$VERSION is already on npm; nothing to publish."
             exit 0
           fi
-          # Only a package-level 404 (never published) means no tags. Any other npm failure,
-          # including a 404 for a version a tag points to, stops the run, so neither a
-          # network error nor a corrupt tag can skip the downgrade check.
-          if ! CURRENT_TAGS=$(npm view "$NAME" dist-tags --json --prefer-online 2>"$RUNNER_TEMP/npm-view.err"); then
-            if grep -q E404 "$RUNNER_TEMP/npm-view.err" && ! grep -q "No match found for version" "$RUNNER_TEMP/npm-view.err"; then
-              CURRENT_TAGS='{}'
-            else
-              cat "$RUNNER_TEMP/npm-view.err"; exit 1
-            fi
-          fi
+          # Only a 404 for the package (never published) reads as no tags. Anything else that
+          # is not a good answer stops the run, so no error can skip the downgrade check.
+          CURRENT_TAGS=$(node scripts/dist-tag.mjs --current "$NAME")
           DIST_TAG=$(node scripts/dist-tag.mjs "$VERSION" "$CURRENT_TAGS")
-          echo "Publishing $NAME@$VERSION under dist-tag $DIST_TAG (current: $(tr -d ' \n' <<<"$CURRENT_TAGS"))"
+          echo "Publishing $NAME@$VERSION under dist-tag $DIST_TAG (current: $CURRENT_TAGS)"
           npm publish --provenance --access public --tag "$DIST_TAG"
-          # Wait (up to 10 minutes) until the registry serves the version and the tag.
-          for _ in $(seq 1 40); do
-            if [ "$(npm view "$NAME" "dist-tags.$DIST_TAG" --prefer-online 2>/dev/null || true)" = "$VERSION" ]; then
-              echo "$NAME@$VERSION is on npm under $DIST_TAG."
+          # Wait (up to 10 minutes) until the endpoint the next run reads shows the new tag.
+          END=$((SECONDS + 600))
+          while [ "$SECONDS" -lt "$END" ]; do
+            if node scripts/dist-tag.mjs --shows "$NAME" "$DIST_TAG" "$VERSION"; then
               exit 0
             fi
             sleep 15
