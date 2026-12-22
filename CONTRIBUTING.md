@@ -35,5 +35,11 @@ For this package:
    approval, right before publishing.
 4. Publish releases by hand or with your own `gh`: a release created with the workflow's
    `GITHUB_TOKEN` starts no workflow, and a tag pushed without a release publishes nothing.
-   npm can take a few minutes to show a new version; the publish run waits for it, so
-   approve the next release only after the previous publish run is green.
+5. Approve the next release only after the previous publish run is green. No further wait
+   is needed: the run reads the current tags from
+   [the registry's dist-tags endpoint](https://registry.npmjs.org/-/package/@dodd-zone%2fdodd/dist-tags),
+   not from `npm view` (whose data can be up to 5 minutes old), and after publishing it
+   waits until that endpoint shows the new tag.
+6. A re-run of a red publish can go green without polling: it finds the version on npm and
+   stops there. After one, check that the endpoint above shows the version under its tag
+   before you approve another release.

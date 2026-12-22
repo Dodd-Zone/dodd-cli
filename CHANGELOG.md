@@ -17,6 +17,9 @@
   (`backport-next`) instead of moving the tag back. The tag is chosen after the approval,
   right before publishing, and the run then waits until npm shows the new version.
 - `publish.yml` and `install-smoke.yml` use Node 26.
+- `publish.yml` reads the current dist-tags from the registry's dist-tags endpoint instead
+  of `npm view`, whose cached data could let a run started right after another move
+  `latest` back.
 
 ## 0.1.1
 
