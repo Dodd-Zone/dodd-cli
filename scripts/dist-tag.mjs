@@ -31,7 +31,7 @@ export const REGISTRY = 'https://registry.npmjs.org';
 // The package's current dist-tags. Only a 404 means never published ({}); any other
 // status, a bad answer, a timeout or a network error throws.
 export async function fetchDistTags(name, { fetch = globalThis.fetch, timeoutMs = 30_000 } = {}) {
-  const url = `${REGISTRY}/-/package/${name.replace('/', '%2f')}/dist-tags`;
+  const url = `${REGISTRY}/-/package/${name.replaceAll('/', '%2f')}/dist-tags`;
   let res;
   let text;
   try {
