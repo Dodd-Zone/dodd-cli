@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The first install tries again, for about 5 seconds, when Windows refuses to move the new
+  release folder into place because a virus scanner still reads its files. Before, setup
+  stopped with `EPERM` and had to be run again.
+
 ## 0.2.0
 
 - **If your workspace still uses the old Jarvis names, rename them before you update.** With

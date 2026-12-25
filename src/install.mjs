@@ -16,12 +16,15 @@ import path from 'node:path';
 import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, linkDestination, sha256File, writeEntries } from './verify/release-artifact.mjs';
 import { fetchRelease } from './verify/fetch.mjs';
 import { acquireLock, pidAlive } from './lock.mjs';
+import { retrying } from './locks.mjs';
 import { blockingUpdate } from './update-journal.mjs';
 import { pathKey, readOwnedJson, writeAtomic } from './org.mjs';
 
 export const VERSIONS = 'versions';
 export const RECEIPT_SCHEMA = 'dodd.install-receipt/1';
 const win = process.platform === 'win32';
+/** With 50 ms more after each try, about 5 seconds in all. */
+const RENAME_RETRIES = 13;
 
 export class InstallError extends Error {
   /** `code`: exists, unfinished, not-a-link, verify, state, txn-pending. */
@@ -98,7 +101,7 @@ function linkCore(link, target) {
 /**
  * Fetch, verify and install the core release into `org`. Options: org, tag, from,
  * and anything fetchRelease takes (api, web, token, attest, policy, platform, arch).
- * `hooks` (afterExtract, afterRename) let tests break the tree between the checks.
+ * `hooks` (afterExtract, rename, afterRename) let tests break the tree between the checks.
  * Returns { dir, version, reused, receipt }. Throws InstallError, FetchError or LockError.
  */
 export async function installCore(options) {
@@ -189,7 +192,8 @@ export async function withInstallLock(org, workspace, run) {
           manifestSha256: got.receipt.assets.manifest.sha256, repaired: {}, installedAt: now().toISOString(),
         };
         writeAtomic(receiptFile(tmp), `${JSON.stringify(receipt, null, 2)}\n`);
-        fs.renameSync(tmp, dir); // the commit point
+        // The commit point. Windows refuses it for a moment while a virus scanner reads the new files: retried.
+        retrying(() => { hooks.rename?.(tmp); fs.renameSync(tmp, dir); }, { retries: RENAME_RETRIES });
       } catch (e) {
         fs.rmSync(tmp, { recursive: true, force: true });
         throw e;

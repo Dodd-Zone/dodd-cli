@@ -136,6 +136,23 @@ test('a tree changed after extraction is refused in the temp folder, and nothing
   assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
 });
 
+test('a rename that Windows refuses for a moment is tried again; one that stays refused fails and leaves nothing', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  const refused = (code) => { throw Object.assign(new Error(`${code}: operation not permitted, rename`), { code }); };
+  let tries = 0;
+  await assert.rejects(installCore({ org, from: rel.dir, hooks: { rename: () => { tries++; refused('EINVAL'); } } }), { code: 'EINVAL' });
+  assert.equal(tries, 1, 'only the codes a scanner causes are tried again');
+  assert.deepEqual(versionsEntries(org), ['cache']);
+  tries = 0;
+  const r = await installCore({ org, from: rel.dir, hooks: { rename: () => { if (++tries < 4) refused(['EPERM', 'EBUSY', 'EACCES'][tries - 1]); } } });
+  assert.equal(tries, 4);
+  assert.ok(fs.existsSync(path.join(r.dir, '.dodd-release-receipt.json')));
+  assert.deepEqual(versionsEntries(org).sort(), ['cache', 'dodd-core@0.61.0', 'state.json']);
+});
+
 test('a link that does not resolve after the rename removes the new folder', async (t) => {
   const base = tmpDir('install');
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
