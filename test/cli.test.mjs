@@ -36,12 +36,15 @@ test('--org is taken out of the forwarded arguments, also as --org=, never after
 test('setup knows its own options and those of the core by name; more goes after --', () => {
   const core = ['--name', 'Me', '--packs', 'none', '--sync', 'all', '--git', '--no-git', '--no-start'];
   assert.deepEqual(parseSetup(core).pass, core);
-  assert.deepEqual(parseSetup(['--no-start', '--', '--new-in-core', 'x', '--help']).pass, ['--no-start', '--new-in-core', 'x', '--help']);
+  assert.deepEqual(parseSetup(['--no-start', '--', '--new-in-core', 'x']).pass, ['--no-start', '--new-in-core', 'x']);
+  for (const help of ['--help', '-h']) assert.deepEqual(parseSetup(['--yes', '--', help]), { help: true });
   for (const late of ['--org', '--ws', '--tag', '--from=x']) assert.throws(() => parseSetup(['--yes', '--', late, 'x']), /belongs before the `--`/);
   assert.throws(() => parseSetup(['--org', '-y']), /--org needs a value/);
   assert.throws(() => parseSetup(['--nmae', 'Me']), /unknown option --nmae: .*Did you mean --name\?/);
   assert.throws(() => parseSetup(['--yse']), /Did you mean --yes\?/);
-  assert.throws(() => parseSetup(['--dry-run']), (e) => /unknown option --dry-run/.test(e.message) && !/Did you mean/.test(e.message));
+  for (const none of ['--dry-run', '--port', '--core']) assert.throws(() => parseSetup([none]), (e) => e.message.includes(`unknown option ${none}`) && !/Did you mean/.test(e.message));
+  assert.throws(() => parseSetup(['--tag=v0.61.0']), /Write it with a space: --tag <value>\./);
+  assert.throws(() => parseSetup(['--yes=1']), /--yes takes no value\./);
 });
 
 test('setup with something it does not know prints the help and does nothing', (t) => {
@@ -66,6 +69,8 @@ test('setup with something it does not know prints the help and does nothing', (
     [[...good, '--no-strat'], /^dodd: unknown option --no-strat: .* Did you mean --no-start\?\n/],
     [[...good, 'mydodd'], /^dodd: unexpected word mydodd: /],
     [[...good, '--plan'], /^dodd: unknown option --plan: /],
+    [[...good, '--sync', 'claude'], /^dodd: --sync takes claude-code, codex, antigravity, all or none, not claude\. /],
+    [[...good, '--name', '  '], /^dodd: --name needs one non-empty line\. /],
     [[...good, '--name'], /^dodd: --name needs a value\. /],
   ]) {
     const r = run(['setup', ...args]);
@@ -74,7 +79,7 @@ test('setup with something it does not know prints the help and does nothing', (
     assert.match(r.stderr, /\n\ndodd setup \[options\]: [\s\S]*--no-start/);
     assert.equal(r.stdout, '');
   }
-  for (const args of [['setup', '--help'], ['setup', '-h'], ['setup', ...good, '--help'], ['setup', '--nonsense', '--help'], ['--org', path.join(home, 'org'), 'setup', '--help']]) {
+  for (const args of [['setup', '--help'], ['setup', '-h'], ['setup', ...good, '--help'], ['setup', '--nonsense', '--help'], ['setup', ...good, '--', '--help'], ['--org', path.join(home, 'org'), 'setup', '--help']]) {
     const r = run(args);
     assert.deepEqual([r.code, r.stderr], [0, ''], args.join(' '));
     assert.match(r.stdout, /^dodd setup \[options\]: /);

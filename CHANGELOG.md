@@ -12,7 +12,8 @@
 - `dodd setup` with an option or word it doesn't know no longer installs: it names it, prints
   its help and ends with exit code 2, before it downloads, creates or asks anything. `--help`
   and `-h` print the help and do nothing else; until now `dodd setup --help` installed.
-  An option that only a newer core knows goes after `--`.
+  An option that only a newer core knows goes after `--`. A `--sync` or `--name` value the
+  core would refuse stops it the same way.
 
 ## 0.2.0
 

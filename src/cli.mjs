@@ -32,6 +32,7 @@ const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zon
 /** Every option of `dodd setup`: the installer's own and those of the core's setup (USAGE in its setup.mjs). */
 const SETUP_FLAGS = new Set(['--yes', '-y', '--git', '--no-git', '--no-start']);
 const SETUP_VALUES = new Set(['--org', '--tag', '--from', '--ws', '--name', '--packs', '--sync']);
+const SETUP_SYNC = ['claude-code', 'codex', 'antigravity'];
 
 const SETUP_HELP = `dodd setup [options]: install the Dodd core release for this machine, then run the core's own setup
 
@@ -65,24 +66,38 @@ export class SetupUsageError extends CliError {
   }
 }
 
-/** The known option that `arg` was probably meant to be (at most two letters off, one when it is short), or null. */
+/** The known option that `arg` was probably meant to be, or null: one slip in a short name, two in a longer one. */
 function nearestOption(arg) {
-  const name = arg.split('=')[0].toLowerCase();
+  const bare = (s) => s.replace(/^[-\u2013\u2014]+/, '').toLowerCase();
+  const name = bare(arg);
+  if (name.length < 2) return null;
   let best = null;
-  let least = name.length < 5 ? 2 : 3;
+  let least = name.length <= 4 ? 2 : 3;
   for (const known of [...SETUP_VALUES, ...SETUP_FLAGS, '--help']) {
     if (known === '-y') continue;
-    let row = Array.from({ length: known.length + 1 }, (_, i) => i);
+    const k = bare(known);
+    const d = Array.from({ length: name.length + 1 }, (_, i) => Array.from({ length: k.length + 1 }, (_, j) => (i ? (j ? 0 : i) : j)));
     for (let i = 1; i <= name.length; i++) {
-      const next = [i];
-      for (let j = 1; j <= known.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (name[i - 1] === known[j - 1] ? 0 : 1));
-      row = next;
+      for (let j = 1; j <= k.length; j++) {
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (name[i - 1] === k[j - 1] ? 0 : 1));
+        // Two letters swapped are one slip.
+        if (i > 1 && j > 1 && name[i - 1] === k[j - 2] && name[i - 2] === k[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
     }
     // Of two equally near ones, the one with the same first letter.
-    const far = row[known.length] + (known[2] === name.replace(/^-+/, '')[0] ? 0 : 0.5);
+    const far = d[name.length][k.length] + (k[0] === name[0] ? 0 : 0.5);
     if (far < least) [best, least] = [known, far];
   }
   return best;
+}
+
+/** What to add to the refusal of `arg`: how the option is written, or the one that was probably meant. */
+function hint(arg) {
+  const [name, ...value] = arg.split('=');
+  if (value.length && SETUP_VALUES.has(name)) return ` Write it with a space: ${name} <value>.`;
+  if (value.length && SETUP_FLAGS.has(name)) return ` ${name} takes no value.`;
+  const near = nearestOption(name);
+  return near ? ` Did you mean ${near}?` : '';
 }
 
 /** Remove `--org <dir>` / `--org=<dir>` before a `--`; returns { org, rest }. */
@@ -109,7 +124,8 @@ export function takeOrg(argv) {
 export function parseSetup(argv) {
   const end = argv.indexOf('--');
   const own = end < 0 ? argv : argv.slice(0, end);
-  if (own.some((a) => a === '--help' || a === '-h')) return { help: true };
+  // Behind the `--` too: the core would only print its usage, after everything was installed.
+  if (argv.some((a) => a === '--help' || a === '-h')) return { help: true };
   const o = { org: null, yes: false, tag: null, from: null, pass: [] };
   for (let i = 0; i < own.length; i++) {
     let a = own[i];
@@ -121,13 +137,18 @@ export function parseSetup(argv) {
       continue;
     }
     if (!SETUP_VALUES.has(a)) {
-      const near = nearestOption(a);
-      throw new SetupUsageError(`${a.startsWith('-') ? 'unknown option' : 'unexpected word'} ${a}: it is not valid for \`dodd setup\`. Nothing was changed.${near ? ` Did you mean ${near}?` : ''}`);
+      throw new SetupUsageError(`${a.startsWith('-') ? 'unknown option' : 'unexpected word'} ${a}: it is not valid for \`dodd setup\`. Nothing was changed.${hint(a)}`);
     }
     v ??= own[++i];
     if (!v || v.startsWith('-')) throw new SetupUsageError(`${a} needs a value. Nothing was changed.`);
     if (a === '--org' || a === '--ws') {
       if (o[a.slice(2)]) throw new SetupUsageError(`${a} is given twice; it takes one folder. Nothing was changed.`);
+    }
+    // The core's own rules (parseArgs in its setup.mjs), which it applies only after the install.
+    if (a === '--name' && (!v.trim() || /[\r\n]/.test(v))) throw new SetupUsageError('--name needs one non-empty line. Nothing was changed.');
+    if (a === '--sync' && v !== 'all' && v !== 'none') {
+      const wrong = v.split(',').map((s) => s.trim()).filter(Boolean).find((s) => !SETUP_SYNC.includes(s));
+      if (wrong) throw new SetupUsageError(`--sync takes ${SETUP_SYNC.join(', ')}, all or none, not ${wrong}. Nothing was changed.`);
     }
     if (a === '--ws') o.ws = path.resolve(v);
     else if (a === '--org' || a === '--tag' || a === '--from') o[a.slice(2)] = v;

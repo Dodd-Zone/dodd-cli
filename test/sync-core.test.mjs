@@ -67,7 +67,11 @@ test('setup journal discovery and validation match the pinned core', { skip: !ha
 const coreSetup = coreDir ? path.join(coreDir, 'ops', 'scripts', 'setup.mjs') : null;
 test('setup knows every option of the core\'s setup', { skip: !(coreSetup && fs.existsSync(coreSetup)) && 'the core checkout has no ops/scripts/setup.mjs' }, () => {
   const usage = /export const USAGE = ([\s\S]*?);\n/.exec(lf(fs.readFileSync(coreSetup, 'utf8')))[1];
-  const options = [...usage.matchAll(/(--[a-z-]+)( <)?/g)].map(([, name, value]) => (value ? [name, 'x'] : [name]));
+  const options = [...usage.matchAll(/(--[a-z-]+)( <)?/g)].map(([, name, value]) => (value ? [name, name === '--sync' ? 'all' : 'x'] : [name]));
   assert.ok(options.length >= 8, 'the options were found');
   for (const o of options) assert.doesNotThrow(() => parseSetup(o));
+  const harnesses = /const HARNESSES = \{([\s\S]*?)\n\};/.exec(lf(fs.readFileSync(coreSetup, 'utf8')))[1];
+  const names = [...harnesses.matchAll(/^  '?([a-z-]+)'?:/gm)].map((m) => m[1]);
+  assert.ok(names.length >= 3, 'the harnesses were found');
+  assert.doesNotThrow(() => parseSetup(['--sync', names.join(',')]));
 });
