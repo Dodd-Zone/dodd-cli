@@ -5,6 +5,8 @@
 - `dodd setup` no longer fails on Windows when a virus scanner holds a new file for a
   moment: moving the release folder, the versions state and `installs.json` into place is
   tried again, for up to two seconds, on EPERM, EBUSY and EACCES.
+- `dodd setup` no longer has the exit code 3 for a core without a setup step: every release it can
+  install has one.
 
 ## 0.2.0
 

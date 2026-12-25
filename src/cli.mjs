@@ -13,8 +13,6 @@ import { LockError } from './lock.mjs';
 import { OrgError, checkCore, classifyOrg, defaultOrg, orgWorkspace, readOwnedJson, recordInstall, resolveOrg } from './org.mjs';
 
 export const MIN_NODE = 24;
-/** Exit code when the core is installed but has no `setup` action yet (core PR 8). */
-export const EXIT_NO_CORE_SETUP = 3;
 const PKG = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zone)
@@ -115,20 +113,8 @@ export function runNode(script, args, { env = process.env, cwd } = {}) {
   });
 }
 
-/** Does this core have a `setup` action (core PR 8)? */
-export function coreHasSetup(org) {
-  try {
-    const reg = JSON.parse(fs.readFileSync(path.join(org, 'dodd-core', 'ops', 'scripts', 'lib', 'action-registry.json'), 'utf8'));
-    return Object.hasOwn(reg.actions ?? {}, 'setup');
-  } catch {
-    return false;
-  }
-}
-
-export async function setup(argv, io, orgFromMain = null) {
+export async function setup(argv, io) {
   const o = parseSetup(argv);
-  if (orgFromMain && o.org) throw new CliError('--org is given twice.', 2);
-  o.org ??= orgFromMain;
   checkHost(io);
   const org = path.resolve(o.org ?? defaultOrg(io.home));
   const kind = classifyOrg(org);
@@ -162,12 +148,7 @@ export async function setup(argv, io, orgFromMain = null) {
     }
     return checkCore(org, { explicit: !!o.org });
   });
-  // Core setup may install packs (taking this same lock) or launch a long-running dashboard.
-  if (!coreHasSetup(org)) {
-    say(`This core has no setup step yet, so the workspace was not created. Run \`dodd setup --org ${JSON.stringify(org)}\` again after updating the core, or follow https://github.com/${CORE_REPO}/blob/main/docs/setup.md.`);
-    return EXIT_NO_CORE_SETUP;
-  }
-  // The handover contract with the core's setup action (core PR 8).
+  // Outside the lock: the core's setup may install packs (taking this same lock) or start the dashboard.
   say('Handing over to the core setup.');
   return runNode(entry, ['setup', '--org', org, ...(o.yes ? ['--yes'] : []), ...o.pass], {
     env: { ...forwardEnv(process.env, org, null), DODD_SETUP_INSTALLED_BY: `${PKG.name}@${PKG.version}` },
@@ -212,12 +193,12 @@ export async function main(argv, io = {}) {
   io.interactive ??= !!(io.stdin.isTTY && io.stdout.isTTY);
   try {
     if (!io.cwd || !fs.existsSync(io.cwd)) throw new CliError('the current folder no longer exists; cd to an existing folder and run dodd again.');
-    // `dodd --org X setup` is setup too: take --org off the front first.
-    let orgFirst = null;
+    // `dodd --org X setup` is `dodd setup --org X`.
     if (argv[0] === '--org' || argv[0]?.startsWith('--org=')) {
-      const { org, rest } = takeOrg(argv.slice(0, argv[0] === '--org' ? 2 : 1));
-      orgFirst = org;
-      argv = [...rest, ...argv.slice(argv[0] === '--org' ? 2 : 1)];
+      const org = argv.slice(0, argv[0] === '--org' ? 2 : 1);
+      takeOrg(org); // refuses a missing folder
+      argv = argv.slice(org.length);
+      if (argv.length) argv = [argv[0], ...org, ...argv.slice(1)];
     }
     const [cmd] = argv;
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
@@ -228,8 +209,8 @@ export async function main(argv, io = {}) {
       io.stdout.write(`${PKG.version}\n`);
       return 0;
     }
-    if (cmd === 'setup') return await setup(argv.slice(1), io, orgFirst);
-    return await forward(orgFirst ? ['--org', orgFirst, ...argv] : argv, io);
+    if (cmd === 'setup') return await setup(argv.slice(1), io);
+    return await forward(argv, io);
   } catch (e) {
     if (e instanceof CliError || e instanceof FetchError || e instanceof InstallError || e instanceof OrgError || e instanceof LockError) {
       io.stderr.write(`dodd: ${e.message}\n`);

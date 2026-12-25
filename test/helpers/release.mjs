@@ -22,10 +22,10 @@ if (out) fs.appendFileSync(out, JSON.stringify({ argv: process.argv.slice(2), cw
 process.exitCode = Number(process.env.FAKE_CORE_EXIT ?? 0);
 `;
 
-export function coreFiles({ withSetup = true } = {}) {
+export function coreFiles() {
   return {
     'ops/scripts/dodd.mjs': FAKE_DODD_MJS,
-    'ops/scripts/lib/action-registry.json': `${JSON.stringify({ actions: { start: 'start.mjs', ...(withSetup ? { setup: 'setup.mjs' } : {}) } })}\n`,
+    'ops/scripts/lib/action-registry.json': `${JSON.stringify({ actions: { start: 'start.mjs', setup: 'setup.mjs' } })}\n`,
     'packages/core-lib/package.json': '{ "name": "@dodd/core-lib" }\n',
     'packages/core-lib/index.mjs': 'export const ok = true;\n',
     'README.md': '# fixture core\n',

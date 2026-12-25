@@ -9,7 +9,7 @@ For this package:
   built-ins (`node:test`). `npm run lint` checks this.
 - `npm test` runs every test without network access. To also check that the verifier
   copy in `src/verify/` still matches the core, point `DODD_CORE_DIR` at a checkout of
-  [Dodd-Zone/dodd](https://github.com/Dodd-Zone/dodd) (CI uses its `stage`):
+  [Dodd-Zone/dodd](https://github.com/Dodd-Zone/dodd) (CI uses the commit named in `ci.yml`):
 
   ```bash
   DODD_CORE_DIR=../dodd npm test

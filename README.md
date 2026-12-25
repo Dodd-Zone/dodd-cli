@@ -103,8 +103,7 @@ Anything else is passed to the core's own setup.
 5. Records the org in `~/.dodd/installs.json`.
 6. Hands over to the core's own setup (`node <org>/dodd-core/ops/scripts/dodd.mjs setup
    --org <org> [--yes]`), which creates the workspace, offers packs and the harness
-   integrations, and starts the dashboard. A core without that step yet stops here
-   with a message (exit code 3).
+   integrations, and starts the dashboard.
 
 ## Every other command
 
@@ -199,7 +198,6 @@ It has no dependencies.
 | `... exists and is not a Dodd org folder` | Pick another folder with `--org <folder>`, or name this one with `--org` to use it. |
 | `GitHub's API rate limit was reached` | Sign in with `gh auth login` or set `GH_TOKEN`, wait for the reset, or install from downloaded files with `--from <folder>`. |
 | `... is in use by another dodd run` | Another setup is running for that org. Wait for it, or delete the lock file the message names if none runs. |
-| `This core has no setup step yet` (exit code 3) | The core is installed but older than the core's own setup; update the core, then run `dodd setup` again. |
 | `No Dodd org is recorded in ~/.dodd/installs.json` | Run `dodd setup` first, or pass `--org <folder>`. |
 | `... is a git checkout, not an installed release` | Run it with `--org <folder>` if you trust that checkout. |
 | `unexpected error: ...` | Run again with `DODD_DEBUG=1` for the stack, and open an issue. |
