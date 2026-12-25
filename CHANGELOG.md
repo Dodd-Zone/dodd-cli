@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `dodd setup` says before it installs anything when Git is missing, what needs it and where
+  to get it. It still installs without Git.
+
 ## 0.2.0
 
 - **If your workspace still uses the old Jarvis names, rename them before you update.** With
