@@ -168,3 +168,44 @@ test('state.json: another schema or a bad core entry is refused; known fields of
   assert.equal(s.repos['dodd-core'].current, '0.61.0');
   assert.deepEqual(s.repos.other, { current: '1.0.0' });
 });
+
+/** Make moves onto `target` fail with `code`, `times` times. Returns a counter of the attempts. */
+function refuseRename(t, target, code, times) {
+  const real = fs.renameSync;
+  const seen = { attempts: 0 };
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === target && ++seen.attempts <= times) throw Object.assign(new Error(`${code}: refused`), { code });
+    return real(from, to);
+  });
+  return seen;
+}
+
+for (const code of ['EPERM', 'EBUSY', 'EACCES']) {
+  test(`a release folder and a state file held for a moment (${code}) are moved on a later try`, async (t) => {
+    const base = tmpDir('install');
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const rel = makeRelease(path.join(base, 'rel'));
+    const org = path.join(base, 'org');
+    const versions = path.join(org, 'versions');
+    const folder = refuseRename(t, path.join(versions, 'dodd-core@0.61.0'), code, 2);
+    const state = refuseRename(t, path.join(versions, 'state.json'), code, 2);
+    const r = await installCore({ org, from: rel.dir });
+    assert.deepEqual([folder.attempts, state.attempts], [3, 3]);
+    assert.deepEqual(checkFiles(r.dir, rel.manifest), []);
+    assert.equal(read(path.join(versions, 'state.json')).repos['dodd-core'].current, '0.61.0');
+  });
+}
+
+test('a release folder that stays held, or another error, stops the install and leaves nothing', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  for (const [code, attempts] of [['EPERM', 9], ['ENOSPC', 1]]) {
+    const seen = refuseRename(t, path.join(org, 'versions', 'dodd-core@0.61.0'), code, Infinity);
+    await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === code);
+    assert.equal(seen.attempts, attempts, code);
+    assert.deepEqual(versionsEntries(org), ['cache']);
+    t.mock.restoreAll();
+  }
+});

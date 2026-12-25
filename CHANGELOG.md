@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `dodd setup` no longer fails on Windows when a virus scanner holds a new file for a
+  moment: moving the release folder, the versions state and `installs.json` into place is
+  tried again, for up to two seconds, on EPERM, EBUSY and EACCES.
+
 ## 0.2.0
 
 - **If your workspace still uses the old Jarvis names, rename them before you update.** With

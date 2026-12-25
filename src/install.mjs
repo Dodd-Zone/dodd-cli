@@ -16,6 +16,7 @@ import path from 'node:path';
 import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, linkDestination, sha256File, writeEntries } from './verify/release-artifact.mjs';
 import { fetchRelease } from './verify/fetch.mjs';
 import { acquireLock, pidAlive } from './lock.mjs';
+import { retrying } from './locks.mjs';
 import { blockingUpdate } from './update-journal.mjs';
 import { pathKey, readOwnedJson, writeAtomic } from './org.mjs';
 
@@ -189,7 +190,8 @@ export async function withInstallLock(org, workspace, run) {
           manifestSha256: got.receipt.assets.manifest.sha256, repaired: {}, installedAt: now().toISOString(),
         };
         writeAtomic(receiptFile(tmp), `${JSON.stringify(receipt, null, 2)}\n`);
-        fs.renameSync(tmp, dir); // the commit point
+        // The commit point. On Windows a virus scanner may still hold one of the files just written: wait up to 1.8 s.
+        retrying(() => fs.renameSync(tmp, dir), { retries: 8 });
       } catch (e) {
         fs.rmSync(tmp, { recursive: true, force: true });
         throw e;
