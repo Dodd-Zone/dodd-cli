@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.1
+
 - `dodd setup` says before it installs anything when Git is missing, what needs it and where
   to get it. It still installs without Git.
 - `dodd setup` no longer fails on Windows when a virus scanner holds a new file for a
