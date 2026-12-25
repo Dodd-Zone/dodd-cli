@@ -3,8 +3,8 @@
 ## Unreleased
 
 - `dodd setup` no longer fails on Windows when a virus scanner holds a new file for a
-  moment: moving the release folder, the versions state and `installs.json` into place is
-  tried again, for up to two seconds, on EPERM, EBUSY and EACCES.
+  moment: moving the release folder into place is tried again for up to five seconds on EPERM,
+  EBUSY and EACCES, and so are, for less time, the versions state and `installs.json`.
 
 ## 0.2.0
 
