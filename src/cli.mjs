@@ -159,6 +159,9 @@ export function parseSetup(argv) {
   // Behind the `--` these would be ignored here, and setup would install somewhere else.
   const late = literal.find((a) => ['--org', '--ws', '--tag', '--from'].includes(a.split('=')[0]));
   if (late) throw new SetupUsageError(`${late} belongs before the \`--\`. Nothing was changed.`);
+  // No core's setup takes a word or a second `--`: only options belong here.
+  const stray = literal.length && !literal[0].startsWith('-') ? literal[0] : literal.find((a) => a === '--');
+  if (stray) throw new SetupUsageError(`unexpected word ${stray} after the \`--\`: only options go there. Nothing was changed.`);
   // Without the `--` itself, which the core's setup refuses as an option.
   o.pass.push(...literal);
   return o;
