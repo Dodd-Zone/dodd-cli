@@ -70,8 +70,12 @@ Run `npx @dodd-zone/dodd@latest start` to start the dashboard again.
 | `--yes`, `-y` | No questions. A folder that exists and holds something other than Dōdd is refused unless you named it with `--org`. |
 | `--tag vX.Y.Z` | Install that core release instead of the latest. |
 | `--from <folder>` | Offline: install from a folder holding the tarball, its `.dodd-release.json` and `SHA256SUMS`. |
+| `--help`, `-h` | Print the options; nothing is installed. |
+| `--ws <folder>`, `--name <name>`, `--packs <id,...\|none>`, `--sync <...\|all\|none>`, `--git`, `--no-git`, `--no-start` | Passed on to the core's own setup. |
+| `-- <options>` | Passed on as they are, for an option only a newer core knows. A word without an option in front is refused here too. |
 
-Anything else is passed to the core's own setup.
+An option or word that `dodd setup` doesn't know stops it before it does anything: it names it,
+prints the options and ends with exit code 2.
 
 </details>
 
@@ -84,7 +88,7 @@ Anything else is passed to the core's own setup.
 
 ## What `dodd setup` does
 
-1. Checks Node and the platform.
+1. Checks Node and the platform, and says so when Git is missing.
 2. Picks the org folder: `~/dodd`, or the one you give with `--org <folder>`. If the
    folder exists and holds something other than Dōdd, it asks first (with `--yes` it
    refuses, unless you named the folder with `--org`). A folder left by a setup that
@@ -103,8 +107,7 @@ Anything else is passed to the core's own setup.
 5. Records the org in `~/.dodd/installs.json`.
 6. Hands over to the core's own setup (`node <org>/dodd-core/ops/scripts/dodd.mjs setup
    --org <org> [--yes]`), which creates the workspace, offers packs and the harness
-   integrations, and starts the dashboard. A core without that step yet stops here
-   with a message (exit code 3).
+   integrations, and starts the dashboard.
 
 ## Every other command
 
@@ -199,7 +202,6 @@ It has no dependencies.
 | `... exists and is not a Dodd org folder` | Pick another folder with `--org <folder>`, or name this one with `--org` to use it. |
 | `GitHub's API rate limit was reached` | Sign in with `gh auth login` or set `GH_TOKEN`, wait for the reset, or install from downloaded files with `--from <folder>`. |
 | `... is in use by another dodd run` | Another setup is running for that org. Wait for it, or delete the lock file the message names if none runs. |
-| `This core has no setup step yet` (exit code 3) | The core is installed but older than the core's own setup; update the core, then run `dodd setup` again. |
 | `No Dodd org is recorded in ~/.dodd/installs.json` | Run `dodd setup` first, or pass `--org <folder>`. |
 | `... is a git checkout, not an installed release` | Run it with `--org <folder>` if you trust that checkout. |
 | `unexpected error: ...` | Run again with `DODD_DEBUG=1` for the stack, and open an issue. |

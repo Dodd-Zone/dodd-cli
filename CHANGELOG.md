@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.2.1
+
+- `dodd setup` says before it installs anything when Git is missing, what needs it and where
+  to get it. It still installs without Git.
+- `dodd setup` no longer fails on Windows when a virus scanner holds a new file for a
+  moment: moving the release folder into place is tried again for up to five seconds on EPERM,
+  EBUSY and EACCES, and so are, for less time, the versions state and `installs.json`.
+- `dodd setup` no longer has the exit code 3 for a core without a setup step: every release it can
+  install has one.
+- `dodd setup` with an option or word it doesn't know no longer installs: it names it, prints
+  its help and ends with exit code 2, before it downloads, creates or asks anything. `--help`
+  and `-h` print the help and do nothing else; until now `dodd setup --help` installed.
+  An option that only a newer core knows goes after `--`. A `--sync` or `--name` value the
+  core would refuse stops it the same way.
+
 ## 0.2.0
 
 - **If your workspace still uses the old Jarvis names, rename them before you update.** With

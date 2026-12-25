@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { CORE_REPO, PLATFORMS } from './verify/release-artifact.mjs';
 import { FetchError } from './verify/fetch.mjs';
 import { InstallError, withInstallLock } from './install.mjs';
@@ -13,8 +13,6 @@ import { LockError } from './lock.mjs';
 import { OrgError, checkCore, classifyOrg, defaultOrg, orgWorkspace, readOwnedJson, recordInstall, resolveOrg } from './org.mjs';
 
 export const MIN_NODE = 24;
-/** Exit code when the core is installed but has no `setup` action yet (core PR 8). */
-export const EXIT_NO_CORE_SETUP = 3;
 const PKG = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zone)
@@ -28,7 +26,30 @@ const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zon
       recorded org you are in, else the last one setup recorded. The command
       runs on that org's core and workspace (the folder you are in when it is
       one of the org's workspaces): --org wins over DODD_HOME and DODD_CORE.
-  dodd --version | --help
+  dodd --version | --help | setup --help
+`;
+
+/** Every option of `dodd setup`: the installer's own and those of the core's setup (USAGE in its setup.mjs). */
+const SETUP_FLAGS = new Set(['--yes', '-y', '--git', '--no-git', '--no-start']);
+const SETUP_VALUES = new Set(['--org', '--tag', '--from', '--ws', '--name', '--packs', '--sync']);
+const SETUP_SYNC = ['claude-code', 'codex', 'antigravity'];
+
+const SETUP_HELP = `dodd setup [options]: install the Dodd core release for this machine, then run the core's own setup
+
+  --org <folder>     the org folder to install into (default ~/dodd)
+  --yes, -y          no questions
+  --tag vX.Y.Z       that core release instead of the latest
+  --from <folder>    offline: a folder with the downloaded release files
+  --help, -h         this text; nothing is installed
+
+Passed on to the core's setup:
+  --ws <folder>      the workspace folder (default <org>/dodd)
+  --name <name>      your name in the new workspace
+  --packs <id,...|none>
+  --sync <claude-code,codex,antigravity|all|none>
+  --git | --no-git   put the workspace under Git, or not
+  --no-start         don't start the dashboard
+  -- <options>       passed on as they are, for an option that a newer core has
 `;
 
 export class CliError extends Error {
@@ -36,6 +57,47 @@ export class CliError extends Error {
     super(message);
     this.exitCode = exitCode;
   }
+}
+
+/** Wrong use of `dodd setup`: the message, then its help. */
+export class SetupUsageError extends CliError {
+  constructor(message) {
+    super(message, 2);
+  }
+}
+
+/** The known option that `arg` was probably meant to be, or null: one slip in a short name, two in a longer one. */
+function nearestOption(arg) {
+  const bare = (s) => s.replace(/^[-\u2013\u2014]+/, '').toLowerCase();
+  const name = bare(arg);
+  if (name.length < 2) return null;
+  let best = null;
+  let least = name.length <= 4 ? 2 : 3;
+  for (const known of [...SETUP_VALUES, ...SETUP_FLAGS, '--help']) {
+    if (known === '-y') continue;
+    const k = bare(known);
+    const d = Array.from({ length: name.length + 1 }, (_, i) => Array.from({ length: k.length + 1 }, (_, j) => (i ? (j ? 0 : i) : j)));
+    for (let i = 1; i <= name.length; i++) {
+      for (let j = 1; j <= k.length; j++) {
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (name[i - 1] === k[j - 1] ? 0 : 1));
+        // Two letters swapped are one slip.
+        if (i > 1 && j > 1 && name[i - 1] === k[j - 2] && name[i - 2] === k[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+    // Of two equally near ones, the one with the same first letter.
+    const far = d[name.length][k.length] + (k[0] === name[0] ? 0 : 0.5);
+    if (far < least) [best, least] = [known, far];
+  }
+  return best;
+}
+
+/** What to add to the refusal of `arg`: how the option is written, or the one that was probably meant. */
+function hint(arg) {
+  const [name, ...value] = arg.split('=');
+  if (value.length && SETUP_VALUES.has(name)) return ` Write it with a space: ${name} <value>.`;
+  if (value.length && SETUP_FLAGS.has(name)) return ` ${name} takes no value.`;
+  const near = nearestOption(name);
+  return near ? ` Did you mean ${near}?` : '';
 }
 
 /** Remove `--org <dir>` / `--org=<dir>` before a `--`; returns { org, rest }. */
@@ -58,28 +120,50 @@ export function takeOrg(argv) {
   return { org, rest };
 }
 
+/** The options of `dodd setup`; anything it doesn't know is refused here, before setup does or asks anything. */
 export function parseSetup(argv) {
-  const { org, rest } = takeOrg(argv);
-  const o = { org, yes: false, tag: null, from: null, pass: [] };
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i];
-    if (a === '--') {
-      o.pass.push(...rest.slice(i));
-      break;
+  const end = argv.indexOf('--');
+  const own = end < 0 ? argv : argv.slice(0, end);
+  // Behind the `--` too: the core would only print its usage, after everything was installed.
+  if (argv.some((a) => a === '--help' || a === '-h')) return { help: true };
+  const o = { org: null, yes: false, tag: null, from: null, pass: [] };
+  for (let i = 0; i < own.length; i++) {
+    let a = own[i];
+    let v = null;
+    if (a.startsWith('--org=')) [a, v] = ['--org', a.slice(6)];
+    if (SETUP_FLAGS.has(a)) {
+      if (a === '--yes' || a === '-y') o.yes = true;
+      else o.pass.push(a);
+      continue;
     }
-    if (a === '--yes' || a === '-y') o.yes = true;
-    else if (a === '--tag' || a === '--from') {
-      const v = rest[++i];
-      if (!v || v.startsWith('--')) throw new CliError(`${a} needs a value.`, 2);
-      o[a.slice(2)] = v;
-    } else if (a === '--ws') {
-      const v = rest[++i];
-      if (!v || v.startsWith('--') || o.ws) throw new CliError('--ws needs one workspace folder.', 2);
-      o.ws = path.resolve(v);
-      o.pass.push(a, v);
-    } else o.pass.push(a);
+    if (!SETUP_VALUES.has(a)) {
+      throw new SetupUsageError(`${a.startsWith('-') ? 'unknown option' : 'unexpected word'} ${a}: it is not valid for \`dodd setup\`. Nothing was changed.${hint(a)}`);
+    }
+    v ??= own[++i];
+    if (!v || v.startsWith('-')) throw new SetupUsageError(`${a} needs a value. Nothing was changed.`);
+    if (a === '--org' || a === '--ws') {
+      if (o[a.slice(2)]) throw new SetupUsageError(`${a} is given twice; it takes one folder. Nothing was changed.`);
+    }
+    // The core's own rules (parseArgs in its setup.mjs), which it applies only after the install.
+    if (a === '--name' && (!v.trim() || /[\r\n]/.test(v))) throw new SetupUsageError('--name needs one non-empty line. Nothing was changed.');
+    if (a === '--sync' && v !== 'all' && v !== 'none') {
+      const wrong = v.split(',').map((s) => s.trim()).filter(Boolean).find((s) => !SETUP_SYNC.includes(s));
+      if (wrong) throw new SetupUsageError(`--sync takes ${SETUP_SYNC.join(', ')}, all or none, not ${wrong}. Nothing was changed.`);
+    }
+    if (a === '--ws') o.ws = path.resolve(v);
+    else if (a === '--org' || a === '--tag' || a === '--from') o[a.slice(2)] = v;
+    if (a === '--ws' || a === '--name' || a === '--packs' || a === '--sync') o.pass.push(a, v);
   }
-  if (o.tag && !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(o.tag)) throw new CliError(`--tag ${o.tag} is not a v<X.Y.Z> tag.`, 2);
+  if (o.tag && !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(o.tag)) throw new SetupUsageError(`--tag ${o.tag} is not a v<X.Y.Z> tag. Nothing was changed.`);
+  const literal = end < 0 ? [] : argv.slice(end + 1);
+  // Behind the `--` these would be ignored here, and setup would install somewhere else.
+  const late = literal.find((a) => ['--org', '--ws', '--tag', '--from'].includes(a.split('=')[0]));
+  if (late) throw new SetupUsageError(`${late} belongs before the \`--\`. Nothing was changed.`);
+  // No core's setup takes a word or a second `--`: only options belong here.
+  const stray = literal.length && !literal[0].startsWith('-') ? literal[0] : literal.find((a) => a === '--');
+  if (stray) throw new SetupUsageError(`unexpected word ${stray} after the \`--\`: only options go there. Nothing was changed.`);
+  // Without the `--` itself, which the core's setup refuses as an option.
+  o.pass.push(...literal);
   return o;
 }
 
@@ -88,6 +172,13 @@ function checkHost(io) {
   if (major < MIN_NODE) throw new CliError(`Dodd needs Node ${MIN_NODE} or newer; this is Node ${process.versions.node}. Install it from https://nodejs.org and run setup again.`);
   const platform = io.platform ?? `${process.platform}-${process.arch}`;
   if (!PLATFORMS.includes(platform)) throw new CliError(`There is no Dodd release for ${platform} (releases: ${PLATFORMS.join(', ')}). Install from source instead: https://github.com/${CORE_REPO}#readme`);
+}
+
+/** What a PC without Git misses, said before anything is installed; null when Git runs. */
+export function gitNotice(run = spawnSync) {
+  if (run('git', ['--version'], { stdio: 'ignore', windowsHide: true, timeout: 10_000 }).status === 0) return null;
+  return 'Git was not found. Dodd starts without it, but packs, finding a project by its folder and the history of your content need it. '
+    + 'Get it from https://git-scm.com, open a new terminal and run setup again, or go on without it.';
 }
 
 async function ask(io, question, def) {
@@ -115,20 +206,12 @@ export function runNode(script, args, { env = process.env, cwd } = {}) {
   });
 }
 
-/** Does this core have a `setup` action (core PR 8)? */
-export function coreHasSetup(org) {
-  try {
-    const reg = JSON.parse(fs.readFileSync(path.join(org, 'dodd-core', 'ops', 'scripts', 'lib', 'action-registry.json'), 'utf8'));
-    return Object.hasOwn(reg.actions ?? {}, 'setup');
-  } catch {
-    return false;
-  }
-}
-
-export async function setup(argv, io, orgFromMain = null) {
+export async function setup(argv, io) {
   const o = parseSetup(argv);
-  if (orgFromMain && o.org) throw new CliError('--org is given twice.', 2);
-  o.org ??= orgFromMain;
+  if (o.help) {
+    io.stdout.write(SETUP_HELP);
+    return 0;
+  }
   checkHost(io);
   const org = path.resolve(o.org ?? defaultOrg(io.home));
   const kind = classifyOrg(org);
@@ -142,6 +225,8 @@ export async function setup(argv, io, orgFromMain = null) {
   // setup (unlike forwarded commands) ignores the recorded workspace and shell defaults.
   const ws = o.ws ?? path.join(org, 'dodd');
   const link = path.join(org, 'dodd-core');
+  const notice = (io.gitNotice ?? gitNotice)();
+  if (notice) say(notice);
   // Never hold the shared lock while waiting for a terminal, or create an org on cancellation.
   const installing = !fs.existsSync(link);
   if (installing && !o.yes && !(await ask(io, `Install the Dodd core into ${org}?`, true))) throw new CliError('Setup cancelled.');
@@ -162,12 +247,7 @@ export async function setup(argv, io, orgFromMain = null) {
     }
     return checkCore(org, { explicit: !!o.org });
   });
-  // Core setup may install packs (taking this same lock) or launch a long-running dashboard.
-  if (!coreHasSetup(org)) {
-    say(`This core has no setup step yet, so the workspace was not created. Run \`dodd setup --org ${JSON.stringify(org)}\` again after updating the core, or follow https://github.com/${CORE_REPO}/blob/main/docs/setup.md.`);
-    return EXIT_NO_CORE_SETUP;
-  }
-  // The handover contract with the core's setup action (core PR 8).
+  // Outside the lock: the core's setup may install packs (taking this same lock) or start the dashboard.
   say('Handing over to the core setup.');
   return runNode(entry, ['setup', '--org', org, ...(o.yes ? ['--yes'] : []), ...o.pass], {
     env: { ...forwardEnv(process.env, org, null), DODD_SETUP_INSTALLED_BY: `${PKG.name}@${PKG.version}` },
@@ -212,12 +292,12 @@ export async function main(argv, io = {}) {
   io.interactive ??= !!(io.stdin.isTTY && io.stdout.isTTY);
   try {
     if (!io.cwd || !fs.existsSync(io.cwd)) throw new CliError('the current folder no longer exists; cd to an existing folder and run dodd again.');
-    // `dodd --org X setup` is setup too: take --org off the front first.
-    let orgFirst = null;
+    // `dodd --org X setup` is `dodd setup --org X`.
     if (argv[0] === '--org' || argv[0]?.startsWith('--org=')) {
-      const { org, rest } = takeOrg(argv.slice(0, argv[0] === '--org' ? 2 : 1));
-      orgFirst = org;
-      argv = [...rest, ...argv.slice(argv[0] === '--org' ? 2 : 1)];
+      const org = argv.slice(0, argv[0] === '--org' ? 2 : 1);
+      takeOrg(org); // refuses a missing folder
+      argv = argv.slice(org.length);
+      if (argv.length) argv = [argv[0], ...org, ...argv.slice(1)];
     }
     const [cmd] = argv;
     if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
@@ -228,11 +308,11 @@ export async function main(argv, io = {}) {
       io.stdout.write(`${PKG.version}\n`);
       return 0;
     }
-    if (cmd === 'setup') return await setup(argv.slice(1), io, orgFirst);
-    return await forward(orgFirst ? ['--org', orgFirst, ...argv] : argv, io);
+    if (cmd === 'setup') return await setup(argv.slice(1), io);
+    return await forward(argv, io);
   } catch (e) {
     if (e instanceof CliError || e instanceof FetchError || e instanceof InstallError || e instanceof OrgError || e instanceof LockError) {
-      io.stderr.write(`dodd: ${e.message}\n`);
+      io.stderr.write(`dodd: ${e.message}\n${e instanceof SetupUsageError ? `\n${SETUP_HELP}` : ''}`);
       return e.exitCode ?? 1;
     }
     // Anything else is a bug or the file system: say what, without a stack unless asked.
