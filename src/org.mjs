@@ -10,7 +10,7 @@ import { acquireLock } from './lock.mjs';
 import { retrying } from './locks.mjs';
 import { CORE_NAME, RECEIPT_FILE } from './verify/release-artifact.mjs';
 
-/** Owner decision Q4: the org folder `setup` uses when `--org` is not given. */
+/** The org folder `setup` uses when `--org` is not given. */
 export const DEFAULT_ORG_NAME = 'dodd';
 export const INSTALLS_SCHEMA = 'dodd.installs/1';
 export const INSTALLS_LOCK_STALE_MS = 35 * 60 * 1000;
