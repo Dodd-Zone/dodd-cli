@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { CORE_REPO, PLATFORMS } from './verify/release-artifact.mjs';
 import { FetchError } from './verify/fetch.mjs';
 import { InstallError, withInstallLock } from './install.mjs';
@@ -88,6 +88,13 @@ function checkHost(io) {
   if (!PLATFORMS.includes(platform)) throw new CliError(`There is no Dodd release for ${platform} (releases: ${PLATFORMS.join(', ')}). Install from source instead: https://github.com/${CORE_REPO}#readme`);
 }
 
+/** What a PC without Git misses, said before anything is installed; null when Git runs. */
+export function gitNotice(run = spawnSync) {
+  if (run('git', ['--version'], { stdio: 'ignore', windowsHide: true, timeout: 10_000 }).status === 0) return null;
+  return 'Git was not found. Dodd starts without it, but packs, finding a project by its folder and the history of your content need it. '
+    + 'Get it from https://git-scm.com, open a new terminal and run setup again, or go on without it.';
+}
+
 async function ask(io, question, def) {
   if (!io.interactive) return def;
   const rl = readline.createInterface({ input: io.stdin, output: io.stdout });
@@ -128,6 +135,8 @@ export async function setup(argv, io) {
   // setup (unlike forwarded commands) ignores the recorded workspace and shell defaults.
   const ws = o.ws ?? path.join(org, 'dodd');
   const link = path.join(org, 'dodd-core');
+  const notice = (io.gitNotice ?? gitNotice)();
+  if (notice) say(notice);
   // Never hold the shared lock while waiting for a terminal, or create an org on cancellation.
   const installing = !fs.existsSync(link);
   if (installing && !o.yes && !(await ask(io, `Install the Dodd core into ${org}?`, true))) throw new CliError('Setup cancelled.');

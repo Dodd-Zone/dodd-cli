@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `dodd setup` says before it installs anything when Git is missing, what needs it and where
+  to get it. It still installs without Git.
 - `dodd setup` no longer fails on Windows when a virus scanner holds a new file for a
   moment: moving the release folder into place is tried again for up to five seconds on EPERM,
   EBUSY and EACCES, and so are, for less time, the versions state and `installs.json`.

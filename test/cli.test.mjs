@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { forwardEnv, parseSetup, takeOrg } from '../src/cli.mjs';
+import { forwardEnv, gitNotice, parseSetup, takeOrg } from '../src/cli.mjs';
 import { classifyOrg, readInstalls, recordInstall, resolveOrg } from '../src/org.mjs';
 import { FAKE_DODD_MJS, makeRelease, tmpDir } from './helpers/release.mjs';
 
@@ -407,6 +407,20 @@ test('rehearsal: setup --yes --from <folder> installs, records and hands over; c
   assert.equal(dodd(['start', '--port', '4000'], { home, out, cwd: path.join(org, 'dodd') }).code, 0);
   assert.equal(dodd(['doctor'], { home, out, exit: '7' }).code, 7);
   assert.deepEqual(calls(out).slice(2).map((c) => c.argv), [['start', '--port', '4000'], ['doctor']]);
+});
+
+test('a PC without Git is told so before anything is installed, and setup goes on', (t) => {
+  assert.equal(gitNotice(() => ({ status: 0 })), null);
+  const base = tmpDir('nogit');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'downloads'));
+  const empty = path.join(base, 'empty');
+  fs.mkdirSync(empty);
+  // On Windows the variable may be Path: one spelling only, or the child gets both.
+  const none = Object.fromEntries(Object.keys(process.env).filter((k) => k.toUpperCase() === 'PATH').map((k) => [k, empty]));
+  const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', path.join(base, 'org')], { home: base, out: path.join(base, 'calls.jsonl'), env: none });
+  assert.equal(r.code, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /Git was not found[\s\S]*git-scm\.com[\s\S]*Reading the release/);
 });
 
 test('setup never writes into a folder that is not a Dodd org unless you named it', (t) => {
