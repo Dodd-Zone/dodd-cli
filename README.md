@@ -70,8 +70,12 @@ Run `npx @dodd-zone/dodd@latest start` to start the dashboard again.
 | `--yes`, `-y` | No questions. A folder that exists and holds something other than Dōdd is refused unless you named it with `--org`. |
 | `--tag vX.Y.Z` | Install that core release instead of the latest. |
 | `--from <folder>` | Offline: install from a folder holding the tarball, its `.dodd-release.json` and `SHA256SUMS`. |
+| `--help`, `-h` | Print the options; nothing is installed. |
+| `--ws <folder>`, `--name <name>`, `--packs <id,...\|none>`, `--sync <...\|all\|none>`, `--git`, `--no-git`, `--no-start` | Passed on to the core's own setup. |
+| `-- <options>` | Passed on as they are, for an option only a newer core knows. |
 
-Anything else is passed to the core's own setup.
+An option or word that `dodd setup` doesn't know stops it before it does anything: it names it,
+prints the options and ends with exit code 2.
 
 </details>
 

@@ -9,6 +9,10 @@
   EBUSY and EACCES, and so are, for less time, the versions state and `installs.json`.
 - `dodd setup` no longer has the exit code 3 for a core without a setup step: every release it can
   install has one.
+- `dodd setup` with an option or word it doesn't know no longer installs: it names it, prints
+  its help and ends with exit code 2, before it downloads, creates or asks anything. `--help`
+  and `-h` print the help and do nothing else; until now `dodd setup --help` installed.
+  An option that only a newer core knows goes after `--`.
 
 ## 0.2.0
 
