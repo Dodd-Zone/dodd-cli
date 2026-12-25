@@ -3,9 +3,9 @@ name: ci
 # Lint and tests on Linux and Windows, Node 24 (the minimum) and 26. A pull request runs one Node on
 # each system; main gets the same content and runs the other one. macOS is left out of per-change CI
 # (no Mac users yet); install-smoke.yml still runs setup on macOS weekly.
-# The sync test compares the text of the copies of core code with the core at the commit they were
-# copied from (public, read-only; DODD_CORE_DIR), so one system is enough. Tests use no network
-# beyond that checkout: fixture servers listen on 127.0.0.1.
+# The sync test compares the copies of core code with the core at the commit they were
+# copied from (checked out beside this repo, public, read-only; DODD_CORE_DIR). Tests use no
+# network beyond that checkout: fixture servers listen on 127.0.0.1.
 on:
   push:
     branches: [main]
@@ -37,7 +37,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: runner.os == 'Linux'
         with:
           repository: Dodd-Zone/dodd
           # Pinned source for src/verify/, src/locks.mjs and src/update-journal.mjs.
@@ -55,4 +54,4 @@ jobs:
       - run: npm run lint
       - run: npm test
         env:
-          DODD_CORE_DIR: ${{ runner.os == 'Linux' && '.core' || '' }}
+          DODD_CORE_DIR: .core
