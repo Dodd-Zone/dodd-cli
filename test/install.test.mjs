@@ -201,8 +201,9 @@ test('a release folder that stays held, or another error, stops the install and 
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const rel = makeRelease(path.join(base, 'rel'));
   const org = path.join(base, 'org');
-  for (const [code, attempts] of [['EPERM', 9], ['ENOSPC', 1]]) {
+  for (const [code, attempts] of [['EPERM', 14], ['ENOSPC', 1]]) {
     const seen = refuseRename(t, path.join(org, 'versions', 'dodd-core@0.61.0'), code, Infinity);
+    t.mock.method(Atomics, 'wait', () => 'timed-out'); // no real waiting
     await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === code);
     assert.equal(seen.attempts, attempts, code);
     assert.deepEqual(versionsEntries(org), ['cache']);

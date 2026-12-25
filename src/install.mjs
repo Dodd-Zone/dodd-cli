@@ -190,8 +190,8 @@ export async function withInstallLock(org, workspace, run) {
           manifestSha256: got.receipt.assets.manifest.sha256, repaired: {}, installedAt: now().toISOString(),
         };
         writeAtomic(receiptFile(tmp), `${JSON.stringify(receipt, null, 2)}\n`);
-        // The commit point. On Windows a virus scanner may still hold one of the files just written: wait up to 1.8 s.
-        retrying(() => fs.renameSync(tmp, dir), { retries: 8 });
+        // The commit point. On Windows a virus scanner may still hold one of the files just written: wait up to 4.6 s.
+        retrying(() => fs.renameSync(tmp, dir), { retries: 13 });
       } catch (e) {
         fs.rmSync(tmp, { recursive: true, force: true });
         throw e;
