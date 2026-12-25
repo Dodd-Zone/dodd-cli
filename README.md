@@ -84,7 +84,7 @@ Anything else is passed to the core's own setup.
 
 ## What `dodd setup` does
 
-1. Checks Node and the platform.
+1. Checks Node and the platform, and says so when Git is missing.
 2. Picks the org folder: `~/dodd`, or the one you give with `--org <folder>`. If the
    folder exists and holds something other than Dōdd, it asks first (with `--yes` it
    refuses, unless you named the folder with `--org`). A folder left by a setup that
