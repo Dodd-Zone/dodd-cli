@@ -4,7 +4,8 @@
 //     its locks import points at the CLI's own copy;
 //   - src/locks.mjs is packages/core-lib/src/locks.mjs, byte for byte;
 //   - src/update-journal.mjs uses the core's journal reader and discovery rules;
-//   - every block of src/verify/release-artifact.mjs (a subset) is in the core's file.
+//   - every block of src/verify/release-artifact.mjs (a subset) is in the core's file;
+//   - `dodd setup` knows every option of the core's own setup.
 // The same text gives the same results; tar.test.mjs and verify.test.mjs run the fixtures on the copies.
 // Point DODD_CORE_DIR at a core checkout to run it.
 // Without it, or when the core predates a file, the matching tests are skipped.
@@ -12,6 +13,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseSetup } from '../src/cli.mjs';
 
 const coreDir = process.env.DODD_CORE_DIR ? path.resolve(process.env.DODD_CORE_DIR) : null;
 const coreFile = (name) => (coreDir ? path.join(coreDir, 'ops', 'scripts', 'lib', name) : null);
@@ -60,4 +62,16 @@ test('setup journal discovery and validation match the pinned core', { skip: !ha
   assert.ok(copied.some((b) => b.includes('function pendingTransaction')));
   assert.ok(copied.some((b) => b.includes('function journalProblem')));
   for (const b of copied) assert.ok(core.includes(b), b.split('\n')[0]);
+});
+
+const coreSetup = coreDir ? path.join(coreDir, 'ops', 'scripts', 'setup.mjs') : null;
+test('setup knows every option of the core\'s setup', { skip: !(coreSetup && fs.existsSync(coreSetup)) && 'the core checkout has no ops/scripts/setup.mjs' }, () => {
+  const usage = /export const USAGE = ([\s\S]*?);\n/.exec(lf(fs.readFileSync(coreSetup, 'utf8')))[1];
+  const options = [...usage.matchAll(/(--[a-z-]+)( <)?/g)].map(([, name, value]) => (value ? [name, name === '--sync' ? 'all' : 'x'] : [name]));
+  assert.ok(options.length >= 8, 'the options were found');
+  for (const o of options) assert.doesNotThrow(() => parseSetup(o));
+  const harnesses = /const HARNESSES = \{([\s\S]*?)\n\};/.exec(lf(fs.readFileSync(coreSetup, 'utf8')))[1];
+  const names = [...harnesses.matchAll(/^  '?([a-z-]+)'?:/gm)].map((m) => m[1]);
+  assert.ok(names.length >= 3, 'the harnesses were found');
+  assert.doesNotThrow(() => parseSetup(['--sync', names.join(',')]));
 });

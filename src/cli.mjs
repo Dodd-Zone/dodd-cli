@@ -26,7 +26,30 @@ const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zon
       recorded org you are in, else the last one setup recorded. The command
       runs on that org's core and workspace (the folder you are in when it is
       one of the org's workspaces): --org wins over DODD_HOME and DODD_CORE.
-  dodd --version | --help
+  dodd --version | --help | setup --help
+`;
+
+/** Every option of `dodd setup`: the installer's own and those of the core's setup (USAGE in its setup.mjs). */
+const SETUP_FLAGS = new Set(['--yes', '-y', '--git', '--no-git', '--no-start']);
+const SETUP_VALUES = new Set(['--org', '--tag', '--from', '--ws', '--name', '--packs', '--sync']);
+const SETUP_SYNC = ['claude-code', 'codex', 'antigravity'];
+
+const SETUP_HELP = `dodd setup [options]: install the Dodd core release for this machine, then run the core's own setup
+
+  --org <folder>     the org folder to install into (default ~/dodd)
+  --yes, -y          no questions
+  --tag vX.Y.Z       that core release instead of the latest
+  --from <folder>    offline: a folder with the downloaded release files
+  --help, -h         this text; nothing is installed
+
+Passed on to the core's setup:
+  --ws <folder>      the workspace folder (default <org>/dodd)
+  --name <name>      your name in the new workspace
+  --packs <id,...|none>
+  --sync <claude-code,codex,antigravity|all|none>
+  --git | --no-git   put the workspace under Git, or not
+  --no-start         don't start the dashboard
+  -- <options>       passed on as they are, for an option that a newer core has
 `;
 
 export class CliError extends Error {
@@ -34,6 +57,47 @@ export class CliError extends Error {
     super(message);
     this.exitCode = exitCode;
   }
+}
+
+/** Wrong use of `dodd setup`: the message, then its help. */
+export class SetupUsageError extends CliError {
+  constructor(message) {
+    super(message, 2);
+  }
+}
+
+/** The known option that `arg` was probably meant to be, or null: one slip in a short name, two in a longer one. */
+function nearestOption(arg) {
+  const bare = (s) => s.replace(/^[-\u2013\u2014]+/, '').toLowerCase();
+  const name = bare(arg);
+  if (name.length < 2) return null;
+  let best = null;
+  let least = name.length <= 4 ? 2 : 3;
+  for (const known of [...SETUP_VALUES, ...SETUP_FLAGS, '--help']) {
+    if (known === '-y') continue;
+    const k = bare(known);
+    const d = Array.from({ length: name.length + 1 }, (_, i) => Array.from({ length: k.length + 1 }, (_, j) => (i ? (j ? 0 : i) : j)));
+    for (let i = 1; i <= name.length; i++) {
+      for (let j = 1; j <= k.length; j++) {
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (name[i - 1] === k[j - 1] ? 0 : 1));
+        // Two letters swapped are one slip.
+        if (i > 1 && j > 1 && name[i - 1] === k[j - 2] && name[i - 2] === k[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+    // Of two equally near ones, the one with the same first letter.
+    const far = d[name.length][k.length] + (k[0] === name[0] ? 0 : 0.5);
+    if (far < least) [best, least] = [known, far];
+  }
+  return best;
+}
+
+/** What to add to the refusal of `arg`: how the option is written, or the one that was probably meant. */
+function hint(arg) {
+  const [name, ...value] = arg.split('=');
+  if (value.length && SETUP_VALUES.has(name)) return ` Write it with a space: ${name} <value>.`;
+  if (value.length && SETUP_FLAGS.has(name)) return ` ${name} takes no value.`;
+  const near = nearestOption(name);
+  return near ? ` Did you mean ${near}?` : '';
 }
 
 /** Remove `--org <dir>` / `--org=<dir>` before a `--`; returns { org, rest }. */
@@ -56,28 +120,50 @@ export function takeOrg(argv) {
   return { org, rest };
 }
 
+/** The options of `dodd setup`; anything it doesn't know is refused here, before setup does or asks anything. */
 export function parseSetup(argv) {
-  const { org, rest } = takeOrg(argv);
-  const o = { org, yes: false, tag: null, from: null, pass: [] };
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i];
-    if (a === '--') {
-      o.pass.push(...rest.slice(i));
-      break;
+  const end = argv.indexOf('--');
+  const own = end < 0 ? argv : argv.slice(0, end);
+  // Behind the `--` too: the core would only print its usage, after everything was installed.
+  if (argv.some((a) => a === '--help' || a === '-h')) return { help: true };
+  const o = { org: null, yes: false, tag: null, from: null, pass: [] };
+  for (let i = 0; i < own.length; i++) {
+    let a = own[i];
+    let v = null;
+    if (a.startsWith('--org=')) [a, v] = ['--org', a.slice(6)];
+    if (SETUP_FLAGS.has(a)) {
+      if (a === '--yes' || a === '-y') o.yes = true;
+      else o.pass.push(a);
+      continue;
     }
-    if (a === '--yes' || a === '-y') o.yes = true;
-    else if (a === '--tag' || a === '--from') {
-      const v = rest[++i];
-      if (!v || v.startsWith('--')) throw new CliError(`${a} needs a value.`, 2);
-      o[a.slice(2)] = v;
-    } else if (a === '--ws') {
-      const v = rest[++i];
-      if (!v || v.startsWith('--') || o.ws) throw new CliError('--ws needs one workspace folder.', 2);
-      o.ws = path.resolve(v);
-      o.pass.push(a, v);
-    } else o.pass.push(a);
+    if (!SETUP_VALUES.has(a)) {
+      throw new SetupUsageError(`${a.startsWith('-') ? 'unknown option' : 'unexpected word'} ${a}: it is not valid for \`dodd setup\`. Nothing was changed.${hint(a)}`);
+    }
+    v ??= own[++i];
+    if (!v || v.startsWith('-')) throw new SetupUsageError(`${a} needs a value. Nothing was changed.`);
+    if (a === '--org' || a === '--ws') {
+      if (o[a.slice(2)]) throw new SetupUsageError(`${a} is given twice; it takes one folder. Nothing was changed.`);
+    }
+    // The core's own rules (parseArgs in its setup.mjs), which it applies only after the install.
+    if (a === '--name' && (!v.trim() || /[\r\n]/.test(v))) throw new SetupUsageError('--name needs one non-empty line. Nothing was changed.');
+    if (a === '--sync' && v !== 'all' && v !== 'none') {
+      const wrong = v.split(',').map((s) => s.trim()).filter(Boolean).find((s) => !SETUP_SYNC.includes(s));
+      if (wrong) throw new SetupUsageError(`--sync takes ${SETUP_SYNC.join(', ')}, all or none, not ${wrong}. Nothing was changed.`);
+    }
+    if (a === '--ws') o.ws = path.resolve(v);
+    else if (a === '--org' || a === '--tag' || a === '--from') o[a.slice(2)] = v;
+    if (a === '--ws' || a === '--name' || a === '--packs' || a === '--sync') o.pass.push(a, v);
   }
-  if (o.tag && !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(o.tag)) throw new CliError(`--tag ${o.tag} is not a v<X.Y.Z> tag.`, 2);
+  if (o.tag && !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(o.tag)) throw new SetupUsageError(`--tag ${o.tag} is not a v<X.Y.Z> tag. Nothing was changed.`);
+  const literal = end < 0 ? [] : argv.slice(end + 1);
+  // Behind the `--` these would be ignored here, and setup would install somewhere else.
+  const late = literal.find((a) => ['--org', '--ws', '--tag', '--from'].includes(a.split('=')[0]));
+  if (late) throw new SetupUsageError(`${late} belongs before the \`--\`. Nothing was changed.`);
+  // No core's setup takes a word or a second `--`: only options belong here.
+  const stray = literal.length && !literal[0].startsWith('-') ? literal[0] : literal.find((a) => a === '--');
+  if (stray) throw new SetupUsageError(`unexpected word ${stray} after the \`--\`: only options go there. Nothing was changed.`);
+  // Without the `--` itself, which the core's setup refuses as an option.
+  o.pass.push(...literal);
   return o;
 }
 
@@ -122,6 +208,10 @@ export function runNode(script, args, { env = process.env, cwd } = {}) {
 
 export async function setup(argv, io) {
   const o = parseSetup(argv);
+  if (o.help) {
+    io.stdout.write(SETUP_HELP);
+    return 0;
+  }
   checkHost(io);
   const org = path.resolve(o.org ?? defaultOrg(io.home));
   const kind = classifyOrg(org);
@@ -222,7 +312,7 @@ export async function main(argv, io = {}) {
     return await forward(argv, io);
   } catch (e) {
     if (e instanceof CliError || e instanceof FetchError || e instanceof InstallError || e instanceof OrgError || e instanceof LockError) {
-      io.stderr.write(`dodd: ${e.message}\n`);
+      io.stderr.write(`dodd: ${e.message}\n${e instanceof SetupUsageError ? `\n${SETUP_HELP}` : ''}`);
       return e.exitCode ?? 1;
     }
     // Anything else is a bug or the file system: say what, without a stack unless asked.
