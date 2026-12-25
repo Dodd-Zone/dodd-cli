@@ -72,9 +72,6 @@ export function artifactFileName({ name, version, platform, arch }) {
   return platform ? `${name}-${version}-${platform}-${arch}.tar.gz` : `${name}-${version}.tar.gz`;
 }
 
-/** The bytes written to `dodd-release.json` (inside the tarball and as its own asset). */
-export const manifestJson = (m) => `${JSON.stringify(m, null, 2)}\n`;
-
 /** Schema errors of a manifest (empty when valid). Unknown extra keys are allowed (readers ignore them). */
 export function validateManifest(m) {
   const errors = [];
@@ -118,16 +115,6 @@ export function validateManifest(m) {
   const bytes = files.reduce((n, f) => n + (f.size || 0), 0);
   if (m.totals?.files !== files.length || m.totals?.bytes !== bytes) bad('totals do not match files');
   return errors;
-}
-
-/** Create a manifest link under `root`: a junction for a folder on Windows, a relative symlink elsewhere. */
-export function createLink(root, link) {
-  const abs = path.join(root, ...link.path.split('/'));
-  const dest = linkDestination(link);
-  if (!dest) throw new Error(`link ${link.path} leaves the tree`);
-  fs.mkdirSync(path.dirname(abs), { recursive: true });
-  if (process.platform === 'win32' && link.type === 'dir') fs.symlinkSync(path.join(root, ...dest.split('/')), abs, 'junction');
-  else fs.symlinkSync(link.target, abs, link.type);
 }
 
 // ------------------------------------------------------------------ tar

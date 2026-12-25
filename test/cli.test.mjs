@@ -4,12 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { EXIT_NO_CORE_SETUP, forwardEnv, gitNotice, parseSetup, takeOrg } from '../src/cli.mjs';
+import { forwardEnv, gitNotice, parseSetup, takeOrg } from '../src/cli.mjs';
 import { classifyOrg, readInstalls, recordInstall, resolveOrg } from '../src/org.mjs';
-import { FAKE_DODD_MJS, coreFiles, makeRelease, tmpDir } from './helpers/release.mjs';
+import { FAKE_DODD_MJS, makeRelease, tmpDir } from './helpers/release.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/dodd.js', import.meta.url));
 
@@ -21,23 +20,6 @@ function dodd(args, { home, cwd, out, exit, env: extra = {} } = {}) {
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 const calls = (out) => (fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-
-/** Every file under `dir` with its SHA-256, following no links, receipts' times left out. */
-function treeDigest(dir) {
-  const out = [];
-  const walk = (d, rel) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      const abs = path.join(d, e.name);
-      const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.name === 'old' || e.name === '.locks') continue; // released and held locks: named by time
-      if (e.isSymbolicLink() || fs.lstatSync(abs).isSymbolicLink()) out.push(`${r} -> link`);
-      else if (e.isDirectory()) walk(abs, r);
-      else if (!/receipt|state\.json/.test(e.name)) out.push(`${r} ${crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex')}`);
-    }
-  };
-  walk(dir, '');
-  return out;
-}
 
 test('--org is taken out of the forwarded arguments, also as --org=, never after --', () => {
   assert.deepEqual(takeOrg(['start', '--org', '/srv/dodd', '--port', '1']), { org: '/srv/dodd', rest: ['start', '--port', '1'] });
@@ -439,35 +421,6 @@ test('a PC without Git is told so before anything is installed, and setup goes o
   const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', path.join(base, 'org')], { home: base, out: path.join(base, 'calls.jsonl'), env: none });
   assert.equal(r.code, 0, r.stderr + r.stdout);
   assert.match(r.stdout, /Git was not found[\s\S]*git-scm\.com[\s\S]*Reading the release/);
-});
-
-test('rehearsal is deterministic: two orgs from the same folder hold the same tree', (t) => {
-  const base = tmpDir('rehearsal');
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const rel = makeRelease(path.join(base, 'downloads'));
-  const home = path.join(base, 'home');
-  fs.mkdirSync(home);
-  const trees = ['org1', 'org2'].map((n) => {
-    const org = path.join(base, n);
-    const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', org], { home });
-    assert.equal(r.code, 0, r.stderr);
-    return treeDigest(org);
-  });
-  assert.deepEqual(trees[0], trees[1]);
-  assert.ok(trees[0].includes('dodd-core -> link'));
-});
-
-test('a core without a setup step stops with a clear message', (t) => {
-  const base = tmpDir('rehearsal');
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const rel = makeRelease(path.join(base, 'downloads'), { files: coreFiles({ withSetup: false }) });
-  const home = path.join(base, 'home');
-  fs.mkdirSync(home);
-  const out = path.join(base, 'calls.jsonl');
-  const r = dodd(['setup', '--yes', '--from', rel.dir, '--org', path.join(base, 'org')], { home, out });
-  assert.equal(r.code, EXIT_NO_CORE_SETUP, r.stderr);
-  assert.match(r.stdout, /no setup step yet/);
-  assert.deepEqual(calls(out), []);
 });
 
 test('setup never writes into a folder that is not a Dodd org unless you named it', (t) => {

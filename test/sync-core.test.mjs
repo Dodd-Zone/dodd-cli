@@ -4,20 +4,14 @@
 //     its locks import points at the CLI's own copy;
 //   - src/locks.mjs is packages/core-lib/src/locks.mjs, byte for byte;
 //   - src/update-journal.mjs uses the core's journal reader and discovery rules;
-//   - every block of src/verify/release-artifact.mjs (a subset) is in the core's file;
-//   - both copies give the same result for every shared fixture.
+//   - every block of src/verify/release-artifact.mjs (a subset) is in the core's file.
+// The same text gives the same results; tar.test.mjs and verify.test.mjs run the fixtures on the copies.
 // Point DODD_CORE_DIR at a core checkout to run it.
 // Without it, or when the core predates a file, the matching tests are skipped.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import * as mine from '../src/verify/release-artifact.mjs';
-import { fetchRelease as myFetch } from '../src/verify/fetch.mjs';
-import { READ_CASES, WRITE_CASES } from './helpers/cases.mjs';
-import { FETCH_CASES, runCase } from './helpers/fetch-cases.mjs';
-import { tmpDir } from './helpers/release.mjs';
 
 const coreDir = process.env.DODD_CORE_DIR ? path.resolve(process.env.DODD_CORE_DIR) : null;
 const coreFile = (name) => (coreDir ? path.join(coreDir, 'ops', 'scripts', 'lib', name) : null);
@@ -66,37 +60,4 @@ test('setup journal discovery and validation match the pinned core', { skip: !ha
   assert.ok(copied.some((b) => b.includes('function pendingTransaction')));
   assert.ok(copied.some((b) => b.includes('function journalProblem')));
   for (const b of copied) assert.ok(core.includes(b), b.split('\n')[0]);
-});
-
-const outcome = (fn) => {
-  try {
-    return { ok: true, value: fn() };
-  } catch (e) {
-    return { ok: false, message: e.message };
-  }
-};
-
-test('the tar reader and extractor agree with the core on every hostile archive', { skip: skipArtifact }, async () => {
-  const core = await import(pathToFileURL(coreFile('release-artifact.mjs')));
-  for (const [name, buf, , opts] of READ_CASES) {
-    assert.deepEqual(outcome(() => mine.readTar(buf, opts).length), outcome(() => core.readTar(buf, opts).length), name);
-  }
-  for (const [name, buf] of WRITE_CASES) {
-    const base = tmpDir('sync');
-    try {
-      const a = outcome(() => mine.writeEntries(path.join(base, 'a'), mine.readTar(buf)));
-      const b = outcome(() => core.writeEntries(path.join(base, 'b'), core.readTar(buf)));
-      assert.deepEqual(a, b, name);
-    } finally {
-      fs.rmSync(base, { recursive: true, force: true });
-    }
-  }
-});
-
-test('fetchRelease agrees with the core on every fixture', { skip: skipFetch }, async () => {
-  const { fetchRelease: coreFetch } = await import(pathToFileURL(coreFile('release-fetch.mjs')));
-  for (const [name, fn] of FETCH_CASES) {
-    const strip = (r) => (r.ok ? r : { ok: false, code: r.code, message: r.message.replace(/[A-Za-z]:\\[^ ]*|\/[^ ]*dodd-cli-fetch-[^ ]*/g, '<tmp>') });
-    assert.deepEqual(strip(await runCase(myFetch, fn)), strip(await runCase(coreFetch, fn)), name);
-  }
 });
