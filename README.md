@@ -22,7 +22,7 @@ over to the core’s own setup. Commands such as `dodd start` and `dodd update` 
 <table>
   <tr>
     <td width="33%" valign="top"><img src="docs/assets/icons/shield.svg" width="40" alt=""><br><b>Verified first</b><br><sub>Online setup checks the release tag, SHA-256 sums and manifest. It checks the attestation when an authenticated GitHub CLI can verify it.</sub></td>
-    <td width="33%" valign="top"><img src="docs/assets/icons/download.svg" width="40" alt=""><br><b>No Git, no pnpm</b><br><sub>Install the prebuilt core with Node.js. Optional catalog packs require Git.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/download.svg" width="40" alt=""><br><b>No build, no pnpm</b><br><sub>Install the prebuilt core with Node.js. Packs and project folders need Git.</sub></td>
     <td width="33%" valign="top"><img src="docs/assets/icons/undo.svg" width="40" alt=""><br><b>Side by side</b><br><sub>Each release gets its own folder. Update switches to the new release and rollback can restore the previous one.</sub></td>
   </tr>
   <tr>
@@ -41,9 +41,9 @@ over to the core’s own setup. Commands such as `dodd start` and `dodd update` 
 ## Quick start
 
 > [!IMPORTANT]
-> You need **Node 24 or newer**. Releases exist for Windows x64, Linux x64 and macOS on
-> Apple silicon (macOS is not yet tested on a real Mac). On other systems, install the
-> core from source (see its README).
+> You need **Node.js 24 or newer**. Install Git too: packs and project folders need it.
+> Releases exist for Windows x64, Linux x64 and macOS on Apple silicon (macOS is not yet
+> tested on a real Mac). On other systems, install the core from source (see its README).
 
 ```bash
 npx @dodd-zone/dodd@latest setup
@@ -169,7 +169,8 @@ the build attestation.
 
 With `--from`, steps 1 and 4 cannot run and the receipt says so
 (`not-checked-offline`). The checks are a copy of the core's
-`ops/scripts/lib/release-fetch.mjs`; a test keeps the two identical.
+`ops/scripts/lib/release-fetch.mjs`; a test compares the copy with the core commit
+it was taken from.
 
 </details>
 
