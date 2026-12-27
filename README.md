@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
-  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd CLI. Install a core release, create a local workspace and launch the dashboard.">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dodd CLI. Install a core release, create a local workspace and launch the dashboard.">
 </picture>
 
 <p>
@@ -15,7 +15,7 @@
 
 </div>
 
-`dodd setup` downloads a prebuilt release of the [Dōdd core](https://github.com/Dodd-Zone/dodd)
+`dodd setup` downloads a prebuilt release of the [Dodd core](https://github.com/Dodd-Zone/dodd)
 for your platform, verifies it, installs it alongside any existing releases, and hands
 over to the core’s own setup. Commands such as `dodd start` and `dodd update` run the installed core.
 
@@ -67,7 +67,7 @@ Run `npx @dodd-zone/dodd@latest start` to start the dashboard again.
 | Option | What it does |
 | --- | --- |
 | `--org <folder>` | The org folder to install into (default `~/dodd`). Also accepted before the command: `dodd --org <folder> setup`. |
-| `--yes`, `-y` | No questions. A folder that exists and holds something other than Dōdd is refused unless you named it with `--org`. |
+| `--yes`, `-y` | No questions. A folder that exists and holds something other than Dodd is refused unless you named it with `--org`. |
 | `--tag vX.Y.Z` | Install that core release instead of the latest. |
 | `--from <folder>` | Offline: install from a folder holding the tarball, its `.dodd-release.json` and `SHA256SUMS`. |
 | `--help`, `-h` | Print the options; nothing is installed. |
@@ -90,9 +90,9 @@ prints the options and ends with exit code 2.
 
 1. Checks Node and the platform, and says so when Git is missing.
 2. Picks the org folder: `~/dodd`, or the one you give with `--org <folder>`. If the
-   folder exists and holds something other than Dōdd, it asks first (with `--yes` it
+   folder exists and holds something other than Dodd, it asks first (with `--yes` it
    refuses, unless you named the folder with `--org`). A folder left by a setup that
-   failed counts as Dōdd's, so running setup again just works.
+   failed counts as Dodd's, so running setup again just works.
 3. Downloads this platform's core release from GitHub Releases and verifies it (below).
 4. Installs it alongside other core releases:
 
@@ -223,5 +223,5 @@ MIT. See [LICENSE](LICENSE).
 ---
 
 <p align="center">
-  <sub><a href="https://dodd.zone">dodd.zone</a> · MIT License · Dōdd works with Claude Code, Codex and Antigravity</sub>
+  <sub><a href="https://dodd.zone">dodd.zone</a> · MIT License · Dodd works with Claude Code, Codex and Antigravity</sub>
 </p>
