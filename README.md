@@ -55,6 +55,11 @@ Run `npx @dodd-zone/dodd@latest start` to start the dashboard again.
 > `npx` runs the installer without installing it. Install the package globally
 > (`npm install -g @dodd-zone/dodd`) to type `dodd` in any terminal afterwards.
 
+> [!TIP]
+> You don't have to start your agent in the workspace. Run `dodd sync claude-code --attach`,
+> `dodd sync codex --attach` or `dodd sync antigravity` once, and it reaches Dodd from any
+> folder while Dodd runs. [What works in which agent](https://dodd.zone/download/#anywhere).
+
 > [!NOTE]
 > `dodd update` and `dodd rollback` are the core's commands. Each core version lives in
 > its own folder under `~/dodd/versions/`, and the previous one stays there, so a
