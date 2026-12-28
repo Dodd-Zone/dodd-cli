@@ -104,14 +104,16 @@ const newer = (a, b) => {
 /**
  * fetchRelease, except when the latest release has no build for this system: a release gets its files
  * some minutes after it is published, and may never get one for a Mac. Then the newest release before it
- * that has one. Never one above it (a bad release is withdrawn by moving "Latest" back) and never
+ * that has one. Never one above it (a bad release is withdrawn by moving "Latest" back
+ * and marking it as a pre-release, so that it isn't found here after the next one) and never
  * one below the core that is installed. With a tag or a folder, and after any other error, it stops.
  */
 async function fetchLatest(opts, installed, log) {
   try {
     return await fetchRelease(opts);
   } catch (e) {
-    const latest = e.code === 'no-asset' && !opts.tag && !opts.from && /\brelease v(\d+\.\d+\.\d+) of |\bdodd-core-(\d+\.\d+\.\d+)-/.exec(e.message);
+    const latest = ['no-asset', 'sums'].includes(e.code) && !opts.tag && !opts.from
+      && /^release v(\d+\.\d+\.\d+) of \S+ has no |^asset dodd-core-(\d+\.\d+\.\d+)-/.exec(e.message); // 'sums': SHA256SUMS is uploaded last
     if (!latest) throw e;
     const version = latest[1] ?? latest[2];
     // checkOnMain 0: fetchRelease checks the one that is taken.

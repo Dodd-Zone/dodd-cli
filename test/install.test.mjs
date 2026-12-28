@@ -71,6 +71,12 @@ test('a latest release without a build for this system: the newest one before it
   assert.equal((await setup(made('0.62.1'), [good], { serve: { uploading: true } })).version, '0.61.0', 'its files are still being uploaded');
   assert.deepEqual((({ version, calls }) => [version, calls])(await setup(good, [withdrawn])), ['0.61.0', 3], '"Latest" was moved back, and nothing more is asked');
 
+  const noSums = made('0.62.2');
+  fs.rmSync(path.join(noSums.dir, 'SHA256SUMS'));
+  assert.equal((await setup(noSums, [good])).version, '0.61.0', 'SHA256SUMS is uploaded last');
+  const noList = (u, init) => (String(u).includes('/releases?') ? Promise.resolve(new Response('{}', { status: 404 })) : fetch(u, init));
+  assert.match((await setup(empty, [good], { fetch: noList })).message, /^release v0\.63\.0 .* has no /, 'the list failed: the first error stays');
+
   const none = await setup(notForUs, [withdrawn]);
   assert.equal(none.code, 'no-asset');
   assert.match(none.message, /release v0\.62\.0 .*it has: 0\.62\.0-plan9-mips/);
