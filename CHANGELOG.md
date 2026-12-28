@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The README says how to use Dodd from any folder.
+- The README says what Git is needed for (packs and project folders), and that a test compares
+  the download checks with the core commit they were copied from.
+
 ## 0.2.1
 
 - `dodd setup` says before it installs anything when Git is missing, what needs it and where
