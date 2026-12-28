@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `dodd setup` installs on Macs with Intel, when the Dodd release has a build for them (the
+  first one after 0.66.3). For a release without one it says which systems that release has
+  and points to the install from source.
+- `dodd setup` tries again for a moment when another program holds the record of an earlier update.
+- After a download that didn't pass its check, `dodd setup` says to run it again.
 - The README says how to use Dodd from any folder.
 - The README says that Dodd is tested on clean Macs with Apple silicon.
 - The README says what Git is needed for (packs and project folders), and that a test compares

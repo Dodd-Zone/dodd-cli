@@ -42,8 +42,9 @@ over to the core’s own setup. Commands such as `dodd start` and `dodd update` 
 
 > [!IMPORTANT]
 > You need **Node.js 24 or newer**. Install Git too: packs and project folders need it.
-> Releases exist for Windows x64, Linux x64 and macOS on Apple silicon (tested on clean Macs
-> at GitHub; no reports of daily use yet). On other systems, install the core from source (see its README).
+> Releases exist for Windows x64, Linux x64 and macOS (tested on clean Macs at GitHub; no reports
+> of daily use yet). Macs with Intel need a Dodd release after 0.66.3 that has a build for them.
+> On other systems, install the core from source (see its README).
 
 ```bash
 npx @dodd-zone/dodd@latest setup
@@ -205,6 +206,7 @@ It has no dependencies.
 | --- | --- |
 | `Dodd needs Node 24 or newer` | Install Node 24 or newer from [nodejs.org](https://nodejs.org). |
 | `There is no Dodd release for <platform>` | Install the core from source (see its README). |
+| `release ... has no dodd-core-...tar.gz` | That release has no build for your system. Install the core from source (see its README). |
 | `... exists and is not a Dodd org folder` | Pick another folder with `--org <folder>`, or name this one with `--org` to use it. |
 | `GitHub's API rate limit was reached` | Sign in with `gh auth login` or set `GH_TOKEN`, wait for the reset, or install from downloaded files with `--from <folder>`. |
 | `... is in use by another dodd run` | Another setup is running for that org. Wait for it, or delete the lock file the message names if none runs. |
