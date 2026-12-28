@@ -438,7 +438,7 @@ function settle(part, file, sum, fromApi, name) {
   const got = sha256File(part);
   if (got !== sum || (fromApi && fromApi !== sum)) {
     fs.rmSync(part, { force: true });
-    fail('digest', `${name} hashes to ${short(got)}…, but ${got !== sum ? `SHA256SUMS says ${short(sum)}…` : `the Releases API says ${short(fromApi)}…`}; the download was deleted.`);
+    fail('digest', `${name} hashes to ${short(got)}…, but ${got !== sum ? `SHA256SUMS says ${short(sum)}…` : `the Releases API says ${short(fromApi)}…`}; the download was deleted. Run it again to fetch it anew.`);
   }
   fs.renameSync(part, file);
   return got;
@@ -770,7 +770,7 @@ async function verifyInto(ctx, { repo, name, version, platform, arch, from, file
   try {
     attestation = from ? { result: 'not-checked', reason: 'offline source (--from)' } : await attest({ file: tarball, repo, tag: tagName, token });
     if (attestation.result !== 'verified' && (attestation.result !== 'not-checked' || policy === 'required')) {
-      fail('attestation', `the attestation of ${names.tarball} is ${attestation.result}${attestation.reason ? `: ${attestation.reason}` : ''}; the download was deleted.`);
+      fail('attestation', `the attestation of ${names.tarball} is ${attestation.result}${attestation.reason ? `: ${attestation.reason}` : ''}; the download was deleted. Run it again to fetch it anew.`);
     }
     read = await readArtifact(tarball, tarSha, manifest, manifestBuf);
   } catch (e) {

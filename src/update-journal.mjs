@@ -3,6 +3,7 @@
 // Like the core, use .dodd/updates even for a workspace with .jarvis state.
 import fs from 'node:fs';
 import path from 'node:path';
+import { retrying } from './locks.mjs';
 
 export const TXN_SCHEMA = 'dodd.update-txn/1';
 
@@ -34,7 +35,7 @@ function journalProblem(j) {
   return null;
 }
 function readJournal(dir) {
-  const j = JSON.parse(fs.readFileSync(journalFile(dir), 'utf8'));
+  const j = JSON.parse(retrying(() => fs.readFileSync(journalFile(dir), 'utf8')));
   const problem = journalProblem(j);
   if (problem) throw coded('journal-schema', `the journal in ${dir}: ${problem}`);
   return j;
@@ -49,7 +50,8 @@ export function pendingTransaction(workspace) {
   for (const id of fs.existsSync(root) ? fs.readdirSync(root).sort() : []) {
     if (!fs.existsSync(journalFile(path.join(root, id)))) continue;
     let j;
-    try { j = readJournal(path.join(root, id)); } catch (e) { return { id, state: 'invalid', code: e.code === 'journal-schema' ? e.code : 'journal-unreadable', message: e.message }; }
+    // `refused`: the disk or another program keeps the file from being read. It may be whole.
+    try { j = readJournal(path.join(root, id)); } catch (e) { return { id, state: 'invalid', code: e.code === 'journal-schema' ? e.code : 'journal-unreadable', refused: /^E[A-Z0-9]+$/.test(String(e.code)), message: e.message }; }
     if (!FINISHED.includes(j.state)) return j;
   }
   return null;
