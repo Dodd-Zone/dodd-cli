@@ -37,6 +37,52 @@ test('installs a release from GitHub into the versions layout', async (t) => {
   assert.deepEqual(versionsEntries(org).sort(), ['cache', 'dodd-core@0.61.0', 'state.json']);
 });
 
+test('a latest release without a build for this system: the newest one before it that has one', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const made = (version, o) => ({ version, dir: makeRelease(path.join(base, `rel-${version}`), { version, ...o }).dir });
+  const empty = { version: '0.63.0', dir: path.join(base, 'rel-empty') };
+  fs.mkdirSync(empty.dir);
+  const notForUs = made('0.62.0', { platform: 'plan9', arch: 'mips' });
+  const [old, good, withdrawn] = [made('0.9.0'), made('0.61.0'), made('0.64.0')];
+  let n = 0;
+  /** Set up from `latest`, with the others there too: what was installed, or the error. */
+  const setup = async (latest, others, { installed = null, serve = {}, ...o } = {}) => {
+    const org = path.join(base, `org-${n++}`);
+    fs.mkdirSync(org);
+    if (installed) await installCore({ org, from: installed.dir });
+    const srv = await serveRelease(latest.dir, { version: latest.version, others, ...serve });
+    const said = [];
+    const calls = () => srv.requests.filter((q) => q.url.startsWith('/repos/')).length;
+    try {
+      const r = await installCore({ org, log: (l) => said.push(l), ...serverOpts(srv), ...o });
+      return { version: r.version, onMain: r.receipt.onMain, said: said.join('\n'), calls: calls() };
+    } catch (e) {
+      return { code: e.code, message: e.message, calls: calls(), current: installed && read(path.join(org, 'versions', 'state.json')).repos['dodd-core'].current };
+    } finally {
+      await srv.close();
+    }
+  };
+
+  const r = await setup(empty, [old, withdrawn, notForUs, good]);
+  assert.deepEqual([r.version, r.onMain, r.calls], ['0.61.0', 'verified', 5]);
+  assert.match(r.said, /^v0\.63\.0 has no build for .*\. Taking v0\.61\.0,/m);
+  assert.equal((await setup(notForUs, [good])).version, '0.61.0');
+  assert.equal((await setup(made('0.62.1'), [good], { serve: { uploading: true } })).version, '0.61.0', 'its files are still being uploaded');
+  assert.deepEqual((({ version, calls }) => [version, calls])(await setup(good, [withdrawn])), ['0.61.0', 3], '"Latest" was moved back, and nothing more is asked');
+
+  const none = await setup(notForUs, [withdrawn]);
+  assert.equal(none.code, 'no-asset');
+  assert.match(none.message, /release v0\.62\.0 .*it has: 0\.62\.0-plan9-mips/);
+  assert.equal((await setup(empty, [good], { tag: 'v0.63.0' })).code, 'no-asset', 'a tag is taken at its word');
+  assert.deepEqual((({ code, current }) => [code, current])(await setup(empty, [old], { installed: good })), ['no-asset', '0.61.0'], 'never back behind the installed one');
+  assert.equal((await setup(empty, [good], { installed: good })).version, '0.61.0');
+  assert.equal((await setup(empty, [good], { serve: { compare: 'diverged' } })).code, 'off-main');
+  const tampered = made('0.60.0', { tamper: true });
+  assert.deepEqual((({ code, calls }) => [code, calls])(await setup(tampered, [old])), ['digest', 3]);
+  assert.equal((await setup(empty, [tampered, old])).code, 'digest', 'a build that fails its check stops, no older one is tried');
+});
+
 test('a second install of the same release reuses the folder; a broken one is refused', async (t) => {
   const base = tmpDir('install');
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));

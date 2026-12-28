@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, linkDestination, sha256File, writeEntries } from './verify/release-artifact.mjs';
-import { fetchRelease } from './verify/fetch.mjs';
+import { fetchRelease, listReleases } from './verify/fetch.mjs';
 import { acquireLock, pidAlive } from './lock.mjs';
 import { retrying } from './locks.mjs';
 import { blockingUpdate } from './update-journal.mjs';
@@ -96,6 +96,33 @@ function linkCore(link, target) {
   fs.symlinkSync(target, link, 'junction');
 }
 
+const newer = (a, b) => {
+  const [x, y] = [a, b].map((v) => String(v).split(/[.-]/).slice(0, 3).map(Number));
+  return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0;
+};
+
+/**
+ * fetchRelease, except when the latest release has no build for this system: a release gets its files
+ * some minutes after it is published, and may never get one for a Mac. Then the newest release before it
+ * that has one. Never one above it (a bad release is withdrawn by moving "Latest" back) and never
+ * one below the core that is installed. With a tag or a folder, and after any other error, it stops.
+ */
+async function fetchLatest(opts, installed, log) {
+  try {
+    return await fetchRelease(opts);
+  } catch (e) {
+    const latest = e.code === 'no-asset' && !opts.tag && !opts.from && /\brelease v(\d+\.\d+\.\d+) of |\bdodd-core-(\d+\.\d+\.\d+)-/.exec(e.message);
+    if (!latest) throw e;
+    const version = latest[1] ?? latest[2];
+    // checkOnMain 0: fetchRelease checks the one that is taken.
+    const list = await listReleases({ ...opts, current: version, checkOnMain: 0 }).catch(() => null);
+    const before = list?.releases[0]?.version;
+    if (!before || (installed && newer(installed, before))) throw e;
+    log(`v${version} has no build for ${opts.platform ?? process.platform}-${opts.arch ?? process.arch} (a new release gets its files some minutes later). Taking v${before}, the newest one that has it.`);
+    return fetchRelease({ ...opts, tag: `v${before}` });
+  }
+}
+
 /**
  * Fetch, verify and install the core release into `org`. Options: org, tag, from,
  * and anything fetchRelease takes (api, web, token, attest, policy, platform, arch).
@@ -149,9 +176,9 @@ export async function withInstallLock(org, workspace, run) {
       }
       return s ?? { repos: {} };
     };
-    readState(); // refuse early, before downloading anything
+    const installed = readState().repos?.[CORE_NAME]?.current; // refuses early, before downloading anything
     log(fetchOpts.from ? `Reading the release from ${fetchOpts.from}` : `Looking up ${fetchOpts.tag ?? 'the latest release'} of ${CORE_REPO}`);
-    const got = await fetchRelease({ ...fetchOpts, repo: CORE_REPO, name: CORE_NAME, cacheDir: path.join(versions, 'cache'), now });
+    const got = await fetchLatest({ ...fetchOpts, repo: CORE_REPO, name: CORE_NAME, cacheDir: path.join(versions, 'cache'), now }, installed, log);
     const { version } = got.receipt;
     log(`Verified ${got.receipt.assets.tarball.name}: SHA-256 ok, on main: ${got.receipt.onMain}, attestation: ${got.receipt.attestation.result}`);
     const dir = path.join(versions, `${CORE_NAME}@${version}`);
