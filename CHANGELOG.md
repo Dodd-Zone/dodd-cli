@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The README says how to use Dodd from any folder.
+- The README says that Dodd is tested on clean Macs with Apple silicon.
 - The README says what Git is needed for (packs and project folders), and that a test compares
   the download checks with the core commit they were copied from.
 

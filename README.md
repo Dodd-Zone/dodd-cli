@@ -42,8 +42,8 @@ over to the core’s own setup. Commands such as `dodd start` and `dodd update` 
 
 > [!IMPORTANT]
 > You need **Node.js 24 or newer**. Install Git too: packs and project folders need it.
-> Releases exist for Windows x64, Linux x64 and macOS on Apple silicon (macOS is not yet
-> tested on a real Mac). On other systems, install the core from source (see its README).
+> Releases exist for Windows x64, Linux x64 and macOS on Apple silicon (tested on clean Macs
+> at GitHub, not yet in daily use). On other systems, install the core from source (see its README).
 
 ```bash
 npx @dodd-zone/dodd@latest setup
