@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { entry } from './tar.mjs';
-import { CORE_LINKS, HOST, coreFiles, makeRelease, serveRelease, serverOpts, tmpDir } from './release.mjs';
+import { CORE_LINKS, HOST, attestation, coreFiles, makeRelease, serveRelease, serverOpts, tmpDir } from './release.mjs';
 
 const CORE = { repo: 'Dodd-Zone/dodd', name: 'dodd-core', platform: HOST.platform, arch: HOST.arch };
 
@@ -31,6 +31,12 @@ async function online(fetchRelease, dir, base, serve = {}, extra = {}) {
     await srv.close();
   }
 }
+
+/** A run without gh, with this answer from GitHub's list of attestations. */
+const withoutGh = (f, base, answer) => {
+  const rel = makeRelease(path.join(base, 'rel'));
+  return online(f, rel.dir, base, { attestations: answer(rel) }, { attest: async () => ({ result: 'not-checked', reason: 'gh is not installed' }) });
+};
 
 /** [name, async (fetchRelease) => result]. Each makes and removes its own temp folder. */
 export const FETCH_CASES = [
@@ -91,8 +97,17 @@ export const FETCH_CASES = [
     return online(f, rel.dir, base);
   }],
   ['the attestation is rejected', (f, base) => online(f, makeRelease(path.join(base, 'rel')).dir, base, {}, { attest: async () => ({ result: 'failed', reason: 'no matching attestation' }) })],
-  ['no gh: the attestation is not checked (advisory)', (f, base) => online(f, makeRelease(path.join(base, 'rel')).dir, base, {}, { attest: async () => ({ result: 'not-checked', reason: 'gh is not installed' }) })],
+  ['no gh: GitHub lists the build', (f, base) => withoutGh(f, base, (rel) => [attestation(rel)])],
+  ['no gh: GitHub lists no build', (f, base) => withoutGh(f, base, () => 404)],
+  ['no gh: GitHub lists the build of another workflow', (f, base) => withoutGh(f, base, (rel) => [attestation(rel, (b) => { b.externalParameters.workflow.path = '.github/workflows/other.yml'; })])],
+  ['no gh: GitHub lists the build of another commit', (f, base) => withoutGh(f, base, (rel) => [attestation({ ...rel, commit: 'c'.repeat(40) })])],
+  ['no gh: GitHub lists the build in an unknown form', (f, base) => withoutGh(f, base, () => [{ bundle_url: 'https://example.org/x' }])],
+  ['no gh: GitHub gives no answer', (f, base) => withoutGh(f, base, () => 500)],
   ['required policy without gh', (f, base) => online(f, makeRelease(path.join(base, 'rel')).dir, base, {}, { attest: async () => ({ result: 'not-checked' }), opts: { policy: 'required' } })],
+  ['required policy: the list is not enough', (f, base) => {
+    const rel = makeRelease(path.join(base, 'rel'));
+    return online(f, rel.dir, base, { attestations: [attestation(rel)] }, { attest: async () => ({ result: 'not-checked' }), opts: { policy: 'required' } });
+  }],
   ['an offline folder', (f, base) => run(f, { ...CORE, from: makeRelease(path.join(base, 'rel')).dir, cacheDir: path.join(base, 'cache') })],
   ['an offline folder without SHA256SUMS', (f, base) => {
     const rel = makeRelease(path.join(base, 'rel'));

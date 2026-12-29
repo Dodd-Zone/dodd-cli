@@ -41,7 +41,7 @@ jobs:
           repository: Dodd-Zone/dodd
           # Pinned source for src/verify/, src/locks.mjs and src/update-journal.mjs.
           # Move it only together with a fresh copy.
-          ref: d93465b42f200a593c1269722afc7a6c13f0ecb2
+          ref: e70698fc9836f0e610126d16d9810118452f31bb
           path: .core
           persist-credentials: false
           sparse-checkout: |

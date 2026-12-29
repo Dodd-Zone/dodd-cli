@@ -12,7 +12,7 @@ export const REPO = 'Dodd-Zone/dodd';
 export const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 export const HOST = { platform: process.platform, arch: process.arch };
 const AVOID_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080, 38472, 38473, 38474, 38475]);
-const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+export const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const byPath = (a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path));
 
 /** A core entry point that records how it was called (FAKE_CORE_OUT) and exits with FAKE_CORE_EXIT. */
@@ -66,16 +66,33 @@ export function makeRelease(dir, o = {}) {
   return { dir, names, manifest, manifestBuf, version, commit };
 }
 
+/** An entry of GitHub's list of attestations for a release of makeRelease. `change` gets the statement and makes it a wrong one. */
+export function attestation(rel, change = () => {}) {
+  const [home, ref] = [`https://github.com/${REPO}`, `refs/tags/v${rel.version}`];
+  const s = {
+    predicateType: 'https://slsa.dev/provenance/v1',
+    subject: [{ name: rel.names.tarball, digest: { sha256: sha(fs.readFileSync(path.join(rel.dir, rel.names.tarball))) } }],
+    predicate: { buildDefinition: {
+      externalParameters: { workflow: { ref, repository: home, path: '.github/workflows/release-artifacts.yml' } },
+      internalParameters: { github: { runner_environment: 'github-hosted' } },
+      resolvedDependencies: [{ uri: `git+${home}@${ref}`, digest: { gitCommit: rel.commit } }],
+    } },
+  };
+  change(s.predicate.buildDefinition, s);
+  return { bundle: { dsseEnvelope: { payload: Buffer.from(JSON.stringify(s)).toString('base64') } } };
+}
+
 /**
  * Serve `dir` (a release made by makeRelease) like GitHub. Options: version, commit,
  * compare (the compare API status, default behind), rateLimit, digests (report asset
  * digests, default true), and hostile answers: wrongDigest (report a wrong digest for the
  * tarball), wrongRange (answer a resume at the wrong offset), assetBase (another origin
- * in the asset URLs), redirectApi (answer API calls with a redirect to that origin).
+ * in the asset URLs), redirectApi (answer API calls with a redirect to that origin),
+ * attestations (GitHub's list for the tarball, or a status in its place; default: none, a 404).
  * Returns { url, close, requests }; each request records whether it carried a token.
  */
 export async function serveRelease(dir, o = {}) {
-  const { version = '0.61.0', commit = COMMIT, compare = 'behind', rateLimit = false, digests = true, repo = REPO, wrongDigest = false, wrongRange = false, assetBase = null, redirectApi = null } = o;
+  const { version = '0.61.0', commit = COMMIT, compare = 'behind', rateLimit = false, digests = true, repo = REPO, wrongDigest = false, wrongRange = false, assetBase = null, redirectApi = null, attestations = 404 } = o;
   const tag = `v${version}`;
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -104,6 +121,9 @@ export async function serveRelease(dir, o = {}) {
       if (p === `/repos/${repo}/git/ref/tags/${tag}`) return json(200, { object: { type: 'commit', sha: commit } });
       // refs/heads/main is what the CLI asks; the bare name is what older cores ask.
       if (p === `/repos/${repo}/compare/refs/heads/main...${commit}` || p === `/repos/${repo}/compare/main...${commit}`) return json(200, { status: compare, merge_base_commit: { sha: compare === 'diverged' ? 'f'.repeat(40) : commit } });
+      const asked = new RegExp(`^/repos/${repo}/attestations/sha256:([0-9a-f]{64})$`).exec(p)?.[1];
+      if (asked && typeof attestations === 'number') return json(attestations, { message: 'no list' });
+      if (asked && fs.readdirSync(dir).some((n) => n.endsWith('.tar.gz') && sha(fs.readFileSync(path.join(dir, n))) === asked)) return json(200, { attestations });
       return json(404, { message: 'Not Found' });
     }
     const prefix = `/${repo}/releases/download/${tag}/`;
