@@ -146,13 +146,14 @@ when you name its org with `--org`.
 ## How the download is verified
 
 Nothing is extracted or run before these checks pass: the tag is on `main`, every file
-matches `SHA256SUMS` and the release manifest, and GitHub knows the tarball as a build
-of the core's own release workflow (the build attestation).
+matches `SHA256SUMS` and the release manifest. The build attestation, GitHub's record that
+the core's own release workflow built the tarball, is checked as far as this PC can.
 
 > [!NOTE]
 > Only the [GitHub CLI](https://cli.github.com), signed in, checks the attestation's
 > signature. Without it, setup asks GitHub's public list and records `listed`: that finds a
-> file somebody exchanged, but it trusts GitHub's answer. A failed check stops the install.
+> file somebody exchanged, but it trusts GitHub's answer. A list in a form setup doesn't know
+> is recorded as `not-checked`, and the install goes on. A failed check or no answer stops it.
 
 <details>
 <summary><b>Every check, in order</b></summary>

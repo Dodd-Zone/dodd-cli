@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkFiles, checkLinks, installCore } from '../src/install.mjs';
-import { makeRelease, serveRelease, serverOpts, tmpDir } from './helpers/release.mjs';
+import { attestation, makeRelease, serveRelease, serverOpts, tmpDir } from './helpers/release.mjs';
 
 const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 /** versions/ without old/, where released locks go (the core's lock protocol). */
@@ -74,6 +74,37 @@ test('a failed verification writes no release folder', async (t) => {
   await assert.rejects(installCore({ org, from: rel.dir }), (e) => e.code === 'digest');
   assert.deepEqual(versionsEntries(org), ['cache']);
   assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
+});
+
+test('without gh: no answer from GitHub installs nothing, and the next run does not fetch the archive again', async (t) => {
+  const base = tmpDir('install');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const rel = makeRelease(path.join(base, 'rel'));
+  const org = path.join(base, 'org');
+  fs.mkdirSync(org);
+  const run = async (attestations) => {
+    const srv = await serveRelease(rel.dir, { attestations });
+    try {
+      const r = await installCore({ org, ...serverOpts(srv, async () => ({ result: 'not-checked', reason: 'no gh' })) }).catch((e) => e);
+      return { r, archives: srv.requests.filter((q) => q.url.endsWith('.tar.gz')).length };
+    } finally {
+      await srv.close();
+    }
+  };
+  const first = await run(500);
+  assert.equal(first.r.code, 'http');
+  assert.equal(first.archives, 1);
+  assert.deepEqual(versionsEntries(org), ['cache']);
+  assert.equal(fs.existsSync(path.join(org, 'dodd-core')), false);
+  const second = await run([attestation(rel)]);
+  assert.equal(second.r.receipt?.attestation.result, 'listed');
+  assert.equal(second.archives, 0);
+});
+
+test('the README says before its details that a list in an unknown form does not stop the install', () => {
+  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const visible = readme.split('## How the download is verified')[1].split('<details>')[0];
+  assert.match(visible, /`not-checked`, and the install goes on/);
 });
 
 test('an unreadable state.json is refused before anything is fetched, and kept', async (t) => {
