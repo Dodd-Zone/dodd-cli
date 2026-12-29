@@ -31,8 +31,14 @@ const EXPECT = {
   'a file the manifest does not list': 'manifest',
   'a gzip bomb': 'oversize',
   'the attestation is rejected': 'attestation',
-  'no gh: the attestation is not checked (advisory)': true,
+  'no gh: GitHub lists the build': true,
+  'no gh: GitHub lists no build': 'attestation',
+  'no gh: GitHub lists the build of another workflow': 'attestation',
+  'no gh: GitHub lists the build of another commit': 'attestation',
+  'no gh: GitHub lists the build in an unknown form': true,
+  'no gh: GitHub gives no answer': 'http',
   'required policy without gh': 'attestation',
+  'required policy: the list is not enough': 'attestation',
   'an offline folder': true,
   'an offline folder without SHA256SUMS': 'sums',
   'an offline folder with two releases': 'ambiguous',
@@ -62,8 +68,11 @@ test('the receipt records how each fact was checked', async () => {
   assert.equal(offline.receipt.source, 'folder');
   assert.equal(offline.receipt.onMain, 'not-checked-offline');
   assert.equal(offline.receipt.attestation.result, 'not-checked');
-  const noGh = await runCase(fetchRelease, FETCH_CASES.find(([n]) => n.startsWith('no gh'))[1]);
-  assert.equal(noGh.receipt.attestation.result, 'not-checked');
+  const noGh = async (name) => (await runCase(fetchRelease, FETCH_CASES.find(([n]) => n === `no gh: GitHub lists the build${name}`)[1])).receipt.attestation;
+  const listed = await noGh('');
+  assert.equal(listed.result, 'listed');
+  assert.match(listed.reason, /^gh is not installed; .*the signature was not checked$/);
+  assert.equal((await noGh(' in an unknown form')).result, 'not-checked');
 });
 
 test('the rate-limit message says what to do', async () => {

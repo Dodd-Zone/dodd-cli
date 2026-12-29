@@ -21,7 +21,7 @@ over to the core’s own setup. Commands such as `dodd start` and `dodd update` 
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="docs/assets/icons/shield.svg" width="40" alt=""><br><b>Verified first</b><br><sub>Online setup checks the release tag, SHA-256 sums and manifest. It checks the attestation when an authenticated GitHub CLI can verify it.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/shield.svg" width="40" alt=""><br><b>Verified first</b><br><sub>Online setup checks the release tag, SHA-256 sums and manifest. It checks the build attestation, too: with a signed-in GitHub CLI its signature, else GitHub’s public list.</sub></td>
     <td width="33%" valign="top"><img src="docs/assets/icons/download.svg" width="40" alt=""><br><b>No build, no pnpm</b><br><sub>Install the prebuilt core with Node.js. Packs and project folders need Git.</sub></td>
     <td width="33%" valign="top"><img src="docs/assets/icons/undo.svg" width="40" alt=""><br><b>Side by side</b><br><sub>Each release gets its own folder. Update switches to the new release and rollback can restore the previous one.</sub></td>
   </tr>
@@ -146,13 +146,14 @@ when you name its org with `--org`.
 ## How the download is verified
 
 Nothing is extracted or run before these checks pass: the tag is on `main`, every file
-matches `SHA256SUMS` and the release manifest, and, when the GitHub CLI can check it,
-the build attestation.
+matches `SHA256SUMS` and the release manifest. The build attestation, GitHub's record that
+the core's own release workflow built the tarball, is checked as far as this PC can.
 
 > [!NOTE]
-> The attestation check is advisory: without the [GitHub CLI](https://cli.github.com)
-> (or signed out) it is recorded as `not-checked` and the install goes on. A failed
-> check stops it.
+> Only the [GitHub CLI](https://cli.github.com), signed in, checks the attestation's
+> signature. Without it, setup asks GitHub's public list and records `listed`: that finds a
+> file somebody exchanged, but it trusts GitHub's answer. A list in a form setup doesn't know
+> is recorded as `not-checked`, and the install goes on. A failed check or no answer stops it.
 
 <details>
 <summary><b>Every check, in order</b></summary>
@@ -164,8 +165,10 @@ the build attestation.
 3. The manifest names this repository, version, commit and platform.
 4. When the GitHub CLI is installed (found on PATH only) and signed in,
    `gh attestation verify` checks that the tarball was built by the core's release
-   workflow at that tag. Without `gh` this is recorded as `not-checked` and the
-   install goes on; a failed check stops it.
+   workflow at that tag. Without `gh`, GitHub's public list of attestations must name
+   the tarball, that workflow, the tag and its commit; this is recorded as `listed`. An
+   entry in a form setup doesn't know is `not-checked`, and the install goes on. No entry,
+   another build or no answer stops it.
 5. The tarball is unpacked in memory with a size limit taken from the manifest, read
    by a strict tar reader (octal fields, checksums, end marker, no links, no paths
    that leave the folder, no duplicates or names that differ only in case or Unicode

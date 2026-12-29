@@ -182,7 +182,7 @@ export async function withInstallLock(org, workspace, run) {
     log(fetchOpts.from ? `Reading the release from ${fetchOpts.from}` : `Looking up ${fetchOpts.tag ?? 'the latest release'} of ${CORE_REPO}`);
     const got = await fetchLatest({ ...fetchOpts, repo: CORE_REPO, name: CORE_NAME, cacheDir: path.join(versions, 'cache'), now }, installed, log);
     const { version } = got.receipt;
-    log(`Verified ${got.receipt.assets.tarball.name}: SHA-256 ok, on main: ${got.receipt.onMain}, attestation: ${got.receipt.attestation.result}`);
+    log(`Verified ${got.receipt.assets.tarball.name}: SHA-256 ok, on main: ${got.receipt.onMain}, attestation: ${got.receipt.attestation.result}${got.receipt.attestation.reason ? ` (${got.receipt.attestation.reason})` : ''}`);
     const dir = path.join(versions, `${CORE_NAME}@${version}`);
     const receiptFile = (d) => path.join(d, RECEIPT_FILE);
     let reused = false;

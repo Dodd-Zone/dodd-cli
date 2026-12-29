@@ -7,6 +7,12 @@
   and points to the install from source.
 - `dodd setup` works in the minutes after a new Dodd release: while that has no build for this system
   yet, it takes the newest release before it that has one, and says so.
+- Without the GitHub CLI, `dodd setup` now asks GitHub's public list whether the downloaded file
+  was built by Dodd's own release workflow, from this release's tag, and stops when the list
+  names another build or none. The receipt says `listed`, because the signature isn't checked;
+  with `gh` signed in it is checked as before. A list in a form that setup doesn't know is
+  `not-checked`, and setup goes on. No answer from GitHub stops setup too, and the next run
+  doesn't download the archive again. A connection to GitHub's API that breaks is asked again once.
 - `dodd setup` tries again for a moment when another program holds the record of an earlier update.
 - After a download that didn't pass its check, `dodd setup` says to run it again.
 - The README says how to use Dodd from any folder.
