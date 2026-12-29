@@ -1,0 +1,15 @@
+# Once a month one pull request with the newest versions of the GitHub Actions, into stage.
+# GitHub reads this file from main, so it starts with the next release.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: stage
+    schedule:
+      interval: monthly
+    # A version that is taken back within its first week never gets here.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
