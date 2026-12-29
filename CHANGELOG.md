@@ -5,6 +5,8 @@
 - `dodd setup` installs on Macs with Intel, when the Dodd release has a build for them (the
   first one after 0.66.3). For a release without one it says which systems that release has
   and points to the install from source.
+- `dodd setup` works in the minutes after a new Dodd release: while that has no build for this system
+  yet, it takes the newest release before it that has one, and says so.
 - `dodd setup` tries again for a moment when another program holds the record of an earlier update.
 - After a download that didn't pass its check, `dodd setup` says to run it again.
 - The README says how to use Dodd from any folder.

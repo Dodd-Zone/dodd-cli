@@ -206,7 +206,7 @@ It has no dependencies.
 | --- | --- |
 | `Dodd needs Node 24 or newer` | Install Node 24 or newer from [nodejs.org](https://nodejs.org). |
 | `There is no Dodd release for <platform>` | Install the core from source (see its README). |
-| `release ... has no dodd-core-...tar.gz` | That release has no build for your system. Install the core from source (see its README). |
+| `release ... has no dodd-core-...tar.gz` | That release has no build for your system, and neither has an older one you could take. Install the core from source (see its README). |
 | `... exists and is not a Dodd org folder` | Pick another folder with `--org <folder>`, or name this one with `--org` to use it. |
 | `GitHub's API rate limit was reached` | Sign in with `gh auth login` or set `GH_TOKEN`, wait for the reset, or install from downloaded files with `--from <folder>`. |
 | `... is in use by another dodd run` | Another setup is running for that org. Wait for it, or delete the lock file the message names if none runs. |
