@@ -5,6 +5,8 @@
 - `dodd setup` installs on Macs with Intel, when the Dodd release has a build for them (the
   first one after 0.66.3). For a release without one it says which systems that release has
   and points to the install from source.
+- `dodd setup` works in the minutes after a new Dodd release: while that has no build for this system
+  yet, it takes the newest release before it that has one, and says so.
 - Without the GitHub CLI, `dodd setup` now asks GitHub's public list whether the downloaded file
   was built by Dodd's own release workflow, from this release's tag, and stops when the list
   names another build or none. The receipt says `listed`, because the signature isn't checked;

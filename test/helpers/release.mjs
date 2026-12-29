@@ -89,11 +89,12 @@ export function attestation(rel, change = () => {}) {
  * tarball), wrongRange (answer a resume at the wrong offset), assetBase (another origin
  * in the asset URLs), redirectApi (answer API calls with a redirect to that origin),
  * attestations (GitHub's list for the tarball, or a status in its place; default: none, a 404).
+ * others: more releases, [{ dir, version }], with `version` as the latest one; uploading: its files are not complete yet.
  * Returns { url, close, requests }; each request records whether it carried a token.
  */
 export async function serveRelease(dir, o = {}) {
-  const { version = '0.61.0', commit = COMMIT, compare = 'behind', rateLimit = false, digests = true, repo = REPO, wrongDigest = false, wrongRange = false, assetBase = null, redirectApi = null, attestations = 404 } = o;
-  const tag = `v${version}`;
+  const { version = '0.61.0', commit = COMMIT, compare = 'behind', rateLimit = false, digests = true, repo = REPO, wrongDigest = false, wrongRange = false, assetBase = null, redirectApi = null, attestations = 404, others = [], uploading = false } = o;
+  const releases = new Map([{ dir, version }, ...others].map((r) => [`v${r.version}`, r.dir]));
   const requests = [];
   const server = http.createServer((req, res) => {
     res.shouldKeepAlive = false;
@@ -110,25 +111,29 @@ export async function serveRelease(dir, o = {}) {
         return res.end();
       }
       if (rateLimit) return json(403, { message: 'rate limit' }, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1765850000' });
-      if (p === `/repos/${repo}/releases/latest` || p === `/repos/${repo}/releases/tags/${tag}`) {
-        const assets = fs.readdirSync(dir).map((name) => {
-          const buf = fs.readFileSync(path.join(dir, name));
+      const release = (tag) => {
+        const assets = fs.readdirSync(releases.get(tag)).map((name) => {
+          const buf = fs.readFileSync(path.join(releases.get(tag), name));
           const digest = wrongDigest && name.endsWith('.tar.gz') ? 'e'.repeat(64) : sha(buf);
-          return { name, size: buf.length, state: 'uploaded', browser_download_url: `${assetBase ?? origin}/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`, ...(digests ? { digest: `sha256:${digest}` } : {}) };
+          return { name, size: buf.length, state: uploading && tag === `v${version}` ? 'starter' : 'uploaded', browser_download_url: `${assetBase ?? origin}/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`, ...(digests ? { digest: `sha256:${digest}` } : {}) };
         });
-        return json(200, { tag_name: tag, draft: false, assets });
-      }
-      if (p === `/repos/${repo}/git/ref/tags/${tag}`) return json(200, { object: { type: 'commit', sha: commit } });
+        return { tag_name: tag, draft: false, assets };
+      };
+      if (p === `/repos/${repo}/releases/latest`) return json(200, release(`v${version}`));
+      if (p === `/repos/${repo}/releases`) return json(200, [...releases.keys()].map(release));
+      const tag = p.slice(p.lastIndexOf('/') + 1);
+      if (p === `/repos/${repo}/releases/tags/${tag}` && releases.has(tag)) return json(200, release(tag));
+      if (p === `/repos/${repo}/git/ref/tags/${tag}` && releases.has(tag)) return json(200, { object: { type: 'commit', sha: commit } });
       // refs/heads/main is what the CLI asks; the bare name is what older cores ask.
       if (p === `/repos/${repo}/compare/refs/heads/main...${commit}` || p === `/repos/${repo}/compare/main...${commit}`) return json(200, { status: compare, merge_base_commit: { sha: compare === 'diverged' ? 'f'.repeat(40) : commit } });
       const asked = new RegExp(`^/repos/${repo}/attestations/sha256:([0-9a-f]{64})$`).exec(p)?.[1];
       if (asked && typeof attestations === 'number') return json(attestations, { message: 'no list' });
-      if (asked && fs.readdirSync(dir).some((n) => n.endsWith('.tar.gz') && sha(fs.readFileSync(path.join(dir, n))) === asked)) return json(200, { attestations });
+      if (asked && [...releases.values()].some((from) => fs.readdirSync(from).some((n) => n.endsWith('.tar.gz') && sha(fs.readFileSync(path.join(from, n))) === asked))) return json(200, { attestations });
       return json(404, { message: 'Not Found' });
     }
-    const prefix = `/${repo}/releases/download/${tag}/`;
-    if (p.startsWith(prefix)) {
-      const file = path.join(dir, p.slice(prefix.length));
+    const [, from, asset] = p.startsWith(`/${repo}/releases/download/`) ? /\/download\/([^/]+)\/([^/]+)$/.exec(p) ?? [] : [];
+    if (releases.has(from)) {
+      const file = path.join(releases.get(from), asset);
       if (!fs.existsSync(file)) return json(404, {});
       const buf = fs.readFileSync(file);
       const m = /^bytes=(\d+)-$/.exec(req.headers.range ?? '');
