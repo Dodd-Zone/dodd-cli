@@ -314,8 +314,9 @@ export async function main(argv, io = {}) {
     return await forward(argv, io);
   } catch (e) {
     if (e instanceof CliError || e instanceof FetchError || e instanceof InstallError || e instanceof OrgError || e instanceof LockError) {
-      // A release can lack the build for this system: the ones for Macs are optional.
-      const source = e instanceof FetchError && e.code === 'no-asset' ? ` ${FROM_SOURCE}` : '';
+      // A release can lack the build for this system: the ones for Macs are optional. A --from folder
+      // without any build (the wrong folder) and a file that is still being uploaded are something else.
+      const source = e instanceof FetchError && e.code === 'no-asset' && /^release |\(it has: /.test(e.message) ? ` ${FROM_SOURCE}` : '';
       io.stderr.write(`dodd: ${e.message}${source}\n${e instanceof SetupUsageError ? `\n${SETUP_HELP}` : ''}`);
       return e.exitCode ?? 1;
     }

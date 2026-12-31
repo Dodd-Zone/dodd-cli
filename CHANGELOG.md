@@ -2,8 +2,8 @@
 
 ## 0.3.0
 
-- `dodd setup` installs on Macs with Intel, when the Dodd release has a build for them (the
-  first one after 0.66.3). For a release without one it says which systems that release has
+- `dodd setup` installs on Macs with Intel, when the Dodd release has a build for them (0.66.3
+  and earlier have none). For a release without one it says which systems that release has
   and points to the install from source.
 - `dodd setup` works in the minutes after a new Dodd release: while that has no build for this system
   yet, it takes the newest release before it that has one, and says so.
@@ -12,14 +12,14 @@
   names another build or none. The receipt says `listed`, because the signature isn't checked;
   with `gh` signed in it is checked as before. A list in a form that setup doesn't know is
   `not-checked`, and setup goes on. No answer from GitHub stops setup too, and the next run
-  doesn't download the archive again. A connection to GitHub's API that breaks is asked again once.
+  doesn't download the archive again. When the connection to GitHub's API breaks before an answer,
+  setup asks once more.
 - `dodd setup` tries again for a moment when another program holds the record of an earlier update.
 - After a download that didn't pass its check, `dodd setup` says to run it again.
 - When GitHub asks for a sign-in and `dodd setup` has none, it says so, instead of saying that
   GitHub refused a token.
 - A half-written lock file that an interrupted run left no longer blocks `dodd setup` when the
-  clock was set back since. A left-over lock also no longer stops it with an error when the
-  folder for old locks belongs to another user.
+  clock was set back since.
 - The README says how to use Dodd from any folder.
 - The README says that Dodd is tested on clean Macs with Apple silicon.
 - The README says what Git is needed for (packs and project folders), and that a test compares
