@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CORE_NAME, CORE_REPO, MANIFEST_FILE, RECEIPT_FILE, linkDestination, sha256File, writeEntries } from './verify/release-artifact.mjs';
-import { fetchRelease, listReleases } from './verify/fetch.mjs';
+import { FetchError, fetchRelease, listReleases } from './verify/fetch.mjs';
 import { acquireLock, pidAlive } from './lock.mjs';
 import { retrying } from './locks.mjs';
 import { blockingUpdate } from './update-journal.mjs';
@@ -117,8 +117,11 @@ async function fetchLatest(opts, installed, log) {
     if (!latest) throw e;
     const version = latest[1] ?? latest[2];
     // checkOnMain 0: fetchRelease checks the one that is taken.
-    const list = await listReleases({ ...opts, current: version, checkOnMain: 0 }).catch(() => null);
-    const before = list?.releases[0]?.version;
+    const list = await listReleases({ ...opts, current: version, checkOnMain: 0 }).catch((failed) => {
+      // Not "there is none": GitHub didn't say, and the next run may find one.
+      throw new FetchError(failed.code, `${e.message} Looking for an older release that has one failed: ${failed.message}`);
+    });
+    const before = list.releases[0]?.version;
     if (!before || (installed && newer(installed, before))) throw e;
     log(`v${version} has no build for ${opts.platform ?? process.platform}-${opts.arch ?? process.arch} (a new release gets its files some minutes later). Taking v${before}, the newest one that has it.`);
     return fetchRelease({ ...opts, tag: `v${before}` });

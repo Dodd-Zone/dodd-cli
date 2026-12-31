@@ -1,6 +1,7 @@
 // Keeps the copies of core code in step with the core (Dodd-Zone/dodd), pinned at
-// e70698f (CI checks out exactly that commit):
-//   - src/verify/fetch.mjs is ops/scripts/lib/release-fetch.mjs with one line changed:
+// f8f53db (CI checks out exactly that commit):
+//   - src/verify/fetch.mjs is ops/scripts/lib/release-fetch.mjs with two import lines changed:
+//     it starts programs with node:child_process (the CLI has no copy of the core's wrapper) and
 //     its locks import points at the CLI's own copy;
 //   - src/locks.mjs is packages/core-lib/src/locks.mjs, byte for byte;
 //   - src/update-journal.mjs uses the core's journal reader and discovery rules;
@@ -36,18 +37,24 @@ test('release-artifact.mjs: every copied block is in the core unchanged', { skip
   assert.deepEqual(missing.map((b) => b.split('\n')[0]), [], 'these blocks differ from the core');
 });
 
-/** The one line allowed to differ: the core's locks import, and the CLI's. */
-const LOCKS_IMPORT = {
-  core: "import { pruneTombstones, releaseLock, takeLock } from '../../../packages/core-lib/src/locks.mjs';",
-  cli: "import { pruneTombstones, releaseLock, takeLock } from '../locks.mjs';",
-};
+/** The only lines allowed to differ, each as the core writes it and as the CLI does. */
+const OWN_IMPORTS = [
+  {
+    core: "import { spawnSync } from '../../../packages/core-lib/src/child-process.mjs';",
+    cli: "import { spawnSync } from 'node:child_process';",
+  },
+  {
+    core: "import { pruneTombstones, releaseLock, takeLock } from '../../../packages/core-lib/src/locks.mjs';",
+    cli: "import { pruneTombstones, releaseLock, takeLock } from '../locks.mjs';",
+  },
+];
 
-test('fetch.mjs is the core\'s release-fetch.mjs except for the locks import line', { skip: skipFetch }, () => {
+test('fetch.mjs is the core\'s release-fetch.mjs except for its two import lines', { skip: skipFetch }, () => {
   const ours = lf(own('../src/verify/fetch.mjs')).split('\n');
   const theirs = lf(fs.readFileSync(coreFile('release-fetch.mjs'), 'utf8')).split('\n');
   assert.equal(ours.length, theirs.length, 'same number of lines');
   const diff = ours.map((l, i) => [i + 1, theirs[i], l]).filter(([, a, b]) => a !== b);
-  assert.deepEqual(diff.map(([, a, b]) => [a, b]), [[LOCKS_IMPORT.core, LOCKS_IMPORT.cli]]);
+  assert.deepEqual(diff.map(([, a, b]) => [a, b]), OWN_IMPORTS.map((o) => [o.core, o.cli]));
 });
 
 const coreLocks = coreDir ? path.join(coreDir, 'packages', 'core-lib', 'src', 'locks.mjs') : null;

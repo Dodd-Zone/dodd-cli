@@ -76,6 +76,10 @@ test('a latest release without a build for this system: the newest one before it
   assert.equal((await setup(noSums, [good])).version, '0.61.0', 'SHA256SUMS is uploaded last');
   const noList = (u, init) => (String(u).includes('/releases?') ? Promise.resolve(new Response('{}', { status: 404 })) : fetch(u, init));
   assert.match((await setup(empty, [good], { fetch: noList })).message, /^release v0\.63\.0 .* has no /, 'the list failed: the first error stays');
+  const limited = (u, init) => (String(u).includes('/releases?') ? Promise.resolve(new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } })) : fetch(u, init));
+  const refused = await setup(empty, [good], { fetch: limited });
+  assert.equal(refused.code, 'rate-limit', 'not "there is no build": the next run may find the older one');
+  assert.match(refused.message, /^release v0\.63\.0 .* has no .* Looking for an older release that has one failed: GitHub's API rate limit /);
 
   const none = await setup(notForUs, [withdrawn]);
   assert.equal(none.code, 'no-asset');
