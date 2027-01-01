@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
-  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd CLI. Install a core release, create a local workspace and launch the dashboard.">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dodd CLI. Install a core release, create a local workspace and launch the dashboard.">
 </picture>
 
 <p>
@@ -15,14 +15,14 @@
 
 </div>
 
-`dodd setup` downloads a prebuilt release of the [Dōdd core](https://github.com/Dodd-Zone/dodd)
+`dodd setup` downloads a prebuilt release of the [Dodd core](https://github.com/Dodd-Zone/dodd)
 for your platform, verifies it, installs it alongside any existing releases, and hands
 over to the core’s own setup. Commands such as `dodd start` and `dodd update` run the installed core.
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="docs/assets/icons/shield.svg" width="40" alt=""><br><b>Verified first</b><br><sub>Online setup checks the release tag, SHA-256 sums and manifest. It checks the attestation when an authenticated GitHub CLI can verify it.</sub></td>
-    <td width="33%" valign="top"><img src="docs/assets/icons/download.svg" width="40" alt=""><br><b>No Git, no pnpm</b><br><sub>Install the prebuilt core with Node.js. Optional catalog packs require Git.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/shield.svg" width="40" alt=""><br><b>Verified first</b><br><sub>Online setup checks the release tag, SHA-256 sums and manifest. It checks the build attestation, too: with a signed-in GitHub CLI its signature, else GitHub’s public list.</sub></td>
+    <td width="33%" valign="top"><img src="docs/assets/icons/download.svg" width="40" alt=""><br><b>No build, no pnpm</b><br><sub>Install the prebuilt core with Node.js. Packs and project folders need Git.</sub></td>
     <td width="33%" valign="top"><img src="docs/assets/icons/undo.svg" width="40" alt=""><br><b>Side by side</b><br><sub>Each release gets its own folder. Update switches to the new release and rollback can restore the previous one.</sub></td>
   </tr>
   <tr>
@@ -41,9 +41,10 @@ over to the core’s own setup. Commands such as `dodd start` and `dodd update` 
 ## Quick start
 
 > [!IMPORTANT]
-> You need **Node 24 or newer**. Releases exist for Windows x64, Linux x64 and macOS on
-> Apple silicon (macOS is not yet tested on a real Mac). On other systems, install the
-> core from source (see its README).
+> You need **Node.js 24 or newer**. Install Git too: packs and project folders need it.
+> Releases exist for Windows x64, Linux x64 and macOS (tested on clean Macs at GitHub; no reports
+> of daily use yet). Macs with Intel need a Dodd release after 0.66.3 that has a build for them.
+> On other systems, install the core from source (see its README).
 
 ```bash
 npx @dodd-zone/dodd@latest setup
@@ -54,6 +55,11 @@ Run `npx @dodd-zone/dodd@latest start` to start the dashboard again.
 > [!TIP]
 > `npx` runs the installer without installing it. Install the package globally
 > (`npm install -g @dodd-zone/dodd`) to type `dodd` in any terminal afterwards.
+
+> [!TIP]
+> You don't have to start your agent in the workspace. Run `dodd sync claude-code --attach`,
+> `dodd sync codex --attach` or `dodd sync antigravity` once, and it reaches Dodd from any
+> folder while Dodd runs. [What works in which agent](https://dodd.zone/download/#anywhere).
 
 > [!NOTE]
 > `dodd update` and `dodd rollback` are the core's commands. Each core version lives in
@@ -67,7 +73,7 @@ Run `npx @dodd-zone/dodd@latest start` to start the dashboard again.
 | Option | What it does |
 | --- | --- |
 | `--org <folder>` | The org folder to install into (default `~/dodd`). Also accepted before the command: `dodd --org <folder> setup`. |
-| `--yes`, `-y` | No questions. A folder that exists and holds something other than Dōdd is refused unless you named it with `--org`. |
+| `--yes`, `-y` | No questions. A folder that exists and holds something other than Dodd is refused unless you named it with `--org`. |
 | `--tag vX.Y.Z` | Install that core release instead of the latest. |
 | `--from <folder>` | Offline: install from a folder holding the tarball, its `.dodd-release.json` and `SHA256SUMS`. |
 | `--help`, `-h` | Print the options; nothing is installed. |
@@ -90,9 +96,9 @@ prints the options and ends with exit code 2.
 
 1. Checks Node and the platform, and says so when Git is missing.
 2. Picks the org folder: `~/dodd`, or the one you give with `--org <folder>`. If the
-   folder exists and holds something other than Dōdd, it asks first (with `--yes` it
+   folder exists and holds something other than Dodd, it asks first (with `--yes` it
    refuses, unless you named the folder with `--org`). A folder left by a setup that
-   failed counts as Dōdd's, so running setup again just works.
+   failed counts as Dodd's, so running setup again just works.
 3. Downloads this platform's core release from GitHub Releases and verifies it (below).
 4. Installs it alongside other core releases:
 
@@ -140,13 +146,14 @@ when you name its org with `--org`.
 ## How the download is verified
 
 Nothing is extracted or run before these checks pass: the tag is on `main`, every file
-matches `SHA256SUMS` and the release manifest, and, when the GitHub CLI can check it,
-the build attestation.
+matches `SHA256SUMS` and the release manifest. The build attestation, GitHub's record that
+the core's own release workflow built the tarball, is checked as far as this PC can.
 
 > [!NOTE]
-> The attestation check is advisory: without the [GitHub CLI](https://cli.github.com)
-> (or signed out) it is recorded as `not-checked` and the install goes on. A failed
-> check stops it.
+> Only the [GitHub CLI](https://cli.github.com), signed in, checks the attestation's
+> signature. Without it, setup asks GitHub's public list and records `listed`: that finds a
+> file somebody exchanged, but it trusts GitHub's answer. A list in a form setup doesn't know
+> is recorded as `not-checked`, and the install goes on. A failed check or no answer stops it.
 
 <details>
 <summary><b>Every check, in order</b></summary>
@@ -158,8 +165,10 @@ the build attestation.
 3. The manifest names this repository, version, commit and platform.
 4. When the GitHub CLI is installed (found on PATH only) and signed in,
    `gh attestation verify` checks that the tarball was built by the core's release
-   workflow at that tag. Without `gh` this is recorded as `not-checked` and the
-   install goes on; a failed check stops it.
+   workflow at that tag. Without `gh`, GitHub's public list of attestations must name
+   the tarball, that workflow, the tag and its commit; this is recorded as `listed`. An
+   entry in a form setup doesn't know is `not-checked`, and the install goes on. No entry,
+   another build or no answer stops it.
 5. The tarball is unpacked in memory with a size limit taken from the manifest, read
    by a strict tar reader (octal fields, checksums, end marker, no links, no paths
    that leave the folder, no duplicates or names that differ only in case or Unicode
@@ -169,7 +178,8 @@ the build attestation.
 
 With `--from`, steps 1 and 4 cannot run and the receipt says so
 (`not-checked-offline`). The checks are a copy of the core's
-`ops/scripts/lib/release-fetch.mjs`; a test keeps the two identical.
+`ops/scripts/lib/release-fetch.mjs`; a test compares the copy with the core commit
+it was taken from.
 
 </details>
 
@@ -199,6 +209,7 @@ It has no dependencies.
 | --- | --- |
 | `Dodd needs Node 24 or newer` | Install Node 24 or newer from [nodejs.org](https://nodejs.org). |
 | `There is no Dodd release for <platform>` | Install the core from source (see its README). |
+| `release ... has no dodd-core-...tar.gz` | That release has no build for your system, and neither has an older one you could take. Install the core from source (see its README). |
 | `... exists and is not a Dodd org folder` | Pick another folder with `--org <folder>`, or name this one with `--org` to use it. |
 | `GitHub's API rate limit was reached` | Sign in with `gh auth login` or set `GH_TOKEN`, wait for the reset, or install from downloaded files with `--from <folder>`. |
 | `... is in use by another dodd run` | Another setup is running for that org. Wait for it, or delete the lock file the message names if none runs. |
@@ -222,5 +233,5 @@ MIT. See [LICENSE](LICENSE).
 ---
 
 <p align="center">
-  <sub><a href="https://dodd.zone">dodd.zone</a> · MIT License · Dōdd works with Claude Code, Codex and Antigravity</sub>
+  <sub><a href="https://dodd.zone">dodd.zone</a> · MIT License · Dodd works with Claude Code, Codex and Antigravity</sub>
 </p>

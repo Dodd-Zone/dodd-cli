@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 
 const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const RETRIES = 3;
-/** A lock file that cannot be parsed and is younger than this is being written: held. */
+/** A lock file that cannot be parsed and is younger than this is being written: held. One dated further ahead isn't new: the clock was set back since. */
 export const UNREADABLE_GRACE_MS = 60_000;
 
 function sleepMs(ms) {
@@ -108,9 +108,9 @@ function create(file, record) {
  *   { ok: true, record, previous }    taken; previous is the record taken over, or null
  *   { ok: false, holder, why }        held by someone else
  */
-export function takeLock(file, record, { isStale = () => false, now = () => Date.now() } = {}) {
+export function takeLock(file, record, { isStale = () => false, now = () => timeBeside(file) } = {}) {
   const judge = (holder) => {
-    const fresh = holder.unreadable && now() - holder.mtimeMs < UNREADABLE_GRACE_MS;
+    const fresh = holder.unreadable && Math.abs(now() - holder.mtimeMs) < UNREADABLE_GRACE_MS;
     const verdict = fresh ? false : isStale(holder);
     const stale = typeof verdict === 'object' && verdict !== null ? verdict.stale : !!verdict;
     return { stale, why: (typeof verdict === 'object' && verdict?.why) || (fresh ? 'the lock is being written' : 'held') };
@@ -126,7 +126,7 @@ export function takeLock(file, record, { isStale = () => false, now = () => Date
     // without it, a slow taker that judged the old record stale could rename away
     // the fresh lock a faster taker had just made. The rest wait and look again.
     const guard = `${file}.takeover`;
-    if (!takeGuard(guard, now)) {
+    if (!takeGuard(guard)) {
       waitWhileExists(guard, 3000);
       continue;
     }
@@ -138,12 +138,16 @@ export function takeLock(file, record, { isStale = () => false, now = () => Date
       }
       if (!same(again, holder)) continue; // it changed meanwhile: judge it again
       const tomb = tombstonePath(file);
-      fs.mkdirSync(path.dirname(tomb), { recursive: true });
       try {
+        fs.mkdirSync(path.dirname(tomb), { recursive: true });
         retrying(() => fs.renameSync(file, tomb));
       } catch (e) {
         if (e?.code === 'ENOENT') continue;
-        throw e;
+        if (e?.code !== 'EACCES' && e?.code !== 'EPERM') throw e;
+        // old/ can belong to another user (a container's root): the lock goes without a trace, or it would block for good.
+        // The tries above took a moment: a lock that is another one by now stays.
+        if (!same(readLock(file), holder)) continue;
+        retrying(() => fs.rmSync(file, { force: true }));
       }
       if (create(file, record)) return { ok: true, record, previous: holder };
     } finally {
@@ -154,8 +158,19 @@ export function takeLock(file, record, { isStale = () => false, now = () => Date
   return { ok: false, holder, why: holder ? judge(holder).why : 'another process took it first' };
 }
 
-/** The takeover guard: exclusive create; one left by a crashed taker (older than 30 s) is removed first. */
-function takeGuard(guard, now) {
+/** The time by the clock that dates the files beside `file`: two systems on one folder can have clocks that differ. */
+export function timeBeside(file) {
+  const probe = `${file}.${rand()}.now`;
+  try {
+    fs.writeFileSync(probe, '', { flag: 'wx' });
+    return fs.statSync(probe).mtimeMs;
+  } finally {
+    fs.rmSync(probe, { force: true });
+  }
+}
+
+/** The takeover guard: exclusive create; one left by a crashed taker (older than 30 s, or as far ahead, by the folder's clock) is removed first. */
+function takeGuard(guard) {
   for (let i = 0; i < 2; i++) {
     try {
       fs.writeFileSync(guard, `${process.pid}\n`, { flag: 'wx' });
@@ -163,7 +178,7 @@ function takeGuard(guard, now) {
     } catch (e) {
       if (e?.code !== 'EEXIST') throw e;
       try {
-        if (now() - fs.statSync(guard).mtimeMs > 30_000) fs.rmSync(guard, { force: true });
+        if (Math.abs(timeBeside(guard) - fs.statSync(guard).mtimeMs) > 30_000) fs.rmSync(guard, { force: true });
         else return false;
       } catch {
         /* gone: try again */

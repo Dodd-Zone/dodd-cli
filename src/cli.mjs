@@ -15,6 +15,8 @@ import { OrgError, checkCore, classifyOrg, defaultOrg, orgWorkspace, readOwnedJs
 export const MIN_NODE = 24;
 const PKG = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
+const FROM_SOURCE = `Install from source instead: https://github.com/${CORE_REPO}#readme`;
+
 const HELP = `${PKG.name} ${PKG.version}: install and run Dodd (https://dodd.zone)
 
   dodd setup [--org <folder>] [--yes] [--tag vX.Y.Z] [--from <folder>]
@@ -171,7 +173,7 @@ function checkHost(io) {
   const major = Number(process.versions.node.split('.')[0]);
   if (major < MIN_NODE) throw new CliError(`Dodd needs Node ${MIN_NODE} or newer; this is Node ${process.versions.node}. Install it from https://nodejs.org and run setup again.`);
   const platform = io.platform ?? `${process.platform}-${process.arch}`;
-  if (!PLATFORMS.includes(platform)) throw new CliError(`There is no Dodd release for ${platform} (releases: ${PLATFORMS.join(', ')}). Install from source instead: https://github.com/${CORE_REPO}#readme`);
+  if (!PLATFORMS.includes(platform)) throw new CliError(`There is no Dodd release for ${platform} (releases: ${PLATFORMS.join(', ')}). ${FROM_SOURCE}`);
 }
 
 /** What a PC without Git misses, said before anything is installed; null when Git runs. */
@@ -312,7 +314,10 @@ export async function main(argv, io = {}) {
     return await forward(argv, io);
   } catch (e) {
     if (e instanceof CliError || e instanceof FetchError || e instanceof InstallError || e instanceof OrgError || e instanceof LockError) {
-      io.stderr.write(`dodd: ${e.message}\n${e instanceof SetupUsageError ? `\n${SETUP_HELP}` : ''}`);
+      // A release can lack the build for this system: the ones for Macs are optional. A --from folder
+      // without any build (the wrong folder) and a file that is still being uploaded are something else.
+      const source = e instanceof FetchError && e.code === 'no-asset' && /^release |\(it has: /.test(e.message) ? ` ${FROM_SOURCE}` : '';
+      io.stderr.write(`dodd: ${e.message}${source}\n${e instanceof SetupUsageError ? `\n${SETUP_HELP}` : ''}`);
       return e.exitCode ?? 1;
     }
     // Anything else is a bug or the file system: say what, without a stack unless asked.

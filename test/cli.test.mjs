@@ -47,6 +47,25 @@ test('setup knows its own options and those of the core by name; more goes after
   assert.throws(() => parseSetup(['--yes=1']), /--yes takes no value\./);
 });
 
+test('setup names the install from source when the release has no build for this system', (t) => {
+  const base = tmpDir('no-build');
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const home = path.join(base, 'home');
+  fs.mkdirSync(home);
+  const rel = makeRelease(path.join(base, 'downloads'), { platform: 'plan9', arch: 'mips' });
+  const r = dodd(['setup', '--yes', '--from', rel.dir], { home });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /has no dodd-core-.*\(it has: 0\.61\.0-plan9-mips\)\. Install from source instead: https:/);
+  assert.ok(!fs.existsSync(path.join(home, 'dodd', 'dodd-core')));
+  // The wrong folder is no reason to install from source.
+  const nothing = path.join(base, 'nothing');
+  fs.mkdirSync(nothing);
+  const wrong = dodd(['setup', '--yes', '--from', nothing], { home });
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.stderr, /--from .* has no dodd-core-/);
+  assert.doesNotMatch(wrong.stderr, /Install from source/);
+});
+
 test('setup with something it does not know prints the help and does nothing', (t) => {
   const base = tmpDir('unknown');
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
